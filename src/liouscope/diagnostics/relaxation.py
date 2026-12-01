@@ -47,6 +47,7 @@ from ..numerics.propagation import (
     UnrepresentableTrajectoryError,
     propagate_trajectory,
 )
+from ..numerics.scale import resolved_gap_or_gapless
 from .spectral import compute_spectral_layer
 
 # ``UnrepresentableTrajectoryError`` is re-exported: it is raised through
@@ -1537,7 +1538,11 @@ def compute_relaxation_layer(
     if needs_verdict or needs_gap:
         spectral = compute_spectral_layer(L_super, rho_steady_state)
         if gap is None:
-            gap = spectral.gap
+            # Same rule ``diagnose`` applies (PR #193 x PR #197, issue #101
+            # addendum): a gap at or below the spectral layer's own cutoff is
+            # round-off, whatever its sign, and takes the gapless branch of
+            # ``default_relaxation_grid`` instead of a window horizon / gap.
+            gap = resolved_gap_or_gapless(spectral.gap, spectral.zero_cutoff)
         # Same predicate ``diagnose`` applies (ROUND-23 review, PR #121): an
         # applicable-but-unresolved certificate makes the candidate spectrum
         # untrustworthy; no certificate is the pre-#112 state.

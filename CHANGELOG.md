@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- **The default relaxation window reads the resolved gap (PR #193 x PR #197,
+  007acc2 integration review 2026-11-23; `claim_status: pending`).** #193
+  scales the default window to `horizon / gap` for every `gap > 0`, so a
+  positive round-off gap set a window of `horizon / gap` while a negative one
+  of the same size took the legacy window of 10. Measured on the merge of both
+  heads before this fix (Windows, NumPy 2.4.6, SciPy 1.17.1, 32 spectator
+  draws of `tests/test_issue101_round_off_gap_sign.py`): the four positive
+  round-off gaps checked (1.7e-14 to 4.4e-17) got windows of 6.0e14 to 2.3e17
+  time units, and two of them changed class (A8 instead of A12). `diagnose`
+  and a direct `compute_relaxation_layer` call without `gap` now pass
+  `resolved_gap_or_gapless(spectral.gap, spectral.zero_cutoff)`, the rule
+  every other gap consumer already uses: all four take the legacy window and
+  class A12, the negative-gap draws are unchanged, and a resolved gap keeps
+  its gap-scaled window bit for bit
+  (`tests/test_pr193_relaxation_round_off_gap.py`). Which draws carry a
+  positive round-off gap depends on the BLAS, so the test selects them on the
+  running platform and fails if it finds none.
 - **The sign of a round-off gap no longer decides a diagnostic, a certificate
   or a class (follow-up to PR #196, cross-family post-merge review
   2026-11-16/17; `claim_status: pending`).** One rule, four consumers: a gap

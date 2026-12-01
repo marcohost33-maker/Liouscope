@@ -206,7 +206,8 @@ for a round-off gap of 1e-15 is about 1e16 time units. `gns_certified` and
 `sym_gap_corroborated` require a resolved gap, not a positive one. D17
 (`gap_rate_consistency`), which two A1 rungs read, is infinite for an
 unresolved gap, as for `gap <= 0`: a round-off gap is not a rate to compare a
-fitted rate with. All consumers take the rule from
+fitted rate with. The default relaxation window (next section) reads the same
+resolved gap. All consumers take the rule from
 `liouscope.numerics.scale.resolved_gap_or_gapless`
 (`tests/test_issue101_round_off_gap_sign.py`).
 
@@ -342,3 +343,10 @@ amplitude-damped qubit it equals the rescaling factor `c` exactly and still
 flips A5 → A10 between `c = 1` and `c = 3` whatever the grid. A third,
 independent dependence sits in the least-squares solver's own convergence
 controls (issue #111). Neither is asserted away by the grid work.
+
+The window reads the same resolved gap as every other consumer (see above):
+a gap at or below the spectral layer's `zero_cutoff` is gapless whatever its
+sign and takes the legacy window, `t_grid_source == "legacy_fixed"`. Without
+this a positive round-off gap of 1e-18 to 1e-14 set a window of `horizon /
+gap`, 1e15 to 1e19 time units, and the fit reported a "rate" of the same
+size (`tests/test_pr193_relaxation_round_off_gap.py`).

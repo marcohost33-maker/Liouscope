@@ -19,6 +19,7 @@ from .ensemble import EnsembleEvidence, reject_legacy_ensemble_confirmation
 from .io.manifest import build_manifest, compute_input_hash
 from .io.seed import RNGLike, SeedLike, derive_seed
 from .numerics.linalg import require_finite_square_2d
+from .numerics.scale import resolved_gap_or_gapless
 
 _VALID_SOLVER_PATHS = {"dense", "sparse_arpack"}
 
@@ -197,7 +198,14 @@ def diagnose(
         # an absolute one (see relaxation.default_relaxation_grid). Without
         # this, a pure change of rate units L -> cL moved beta_D by >20% and
         # changed the reported A-class, on identical physics.
-        gap=spectral.gap,
+        #
+        # PR #193 x PR #197 (issue #101 addendum): an unresolved gap is the
+        # gapless case, whatever its sign. A positive round-off gap (1e-18 ..
+        # 1e-14) would otherwise set a window of horizon / gap ~ 1e15..1e19
+        # time units and fit a "rate" of the same size; a negative one of the
+        # same magnitude takes the legacy window. Same rule and same cutoff as
+        # the transient layer and D17 below.
+        gap=resolved_gap_or_gapless(spectral.gap, spectral.zero_cutoff),
         # ROUND-21 REVIEW (PR #127). The certified spectrum travels with the
         # gap: the fast decay scale and the resolution guard read
         # ``spectral.eigenvalues`` instead of re-solving ``L_super`` with a
