@@ -32,6 +32,7 @@ import liouscope._diagnostics as _diag
 from liouscope.core.lindblad import steady_state
 from liouscope.diagnostics.relaxation import (
     _LEGACY_T_MAX,
+    UnrepresentableTrajectoryError,
     compute_relaxation_layer,
     default_relaxation_grid,
 )
@@ -157,6 +158,9 @@ def test_forced_positive_round_off_gap_takes_the_legacy_window(
     ``fraction = 1.0`` is the boundary: a gap EQUAL to the cutoff is not above
     it, so it is unresolved (``resolved_gap_or_gapless`` uses ``not gap >
     floor``).
+
+    At ``1e-6`` the unfiltered gap sets a window so long that the propagation
+    refuses. That refusal is the defect too, so it is stated as an assertion.
     """
     real = _diag.compute_spectral_layer
 
@@ -167,11 +171,112 @@ def test_forced_positive_round_off_gap_takes_the_legacy_window(
     monkeypatch.setattr(_diag, "compute_spectral_layer", forced)
     _pos, neg = _draws_by_sign()
     L, rho0, rss, _g = _random_spectator_system(neg[0])
+    refusal = ""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        rep = ls.diagnose(L, rho_initial=rho0, rho_steady_state=rss, bootstrap_B=5, seed=1)
+        try:
+            rep = ls.diagnose(
+                L, rho_initial=rho0, rho_steady_state=rss, bootstrap_B=5, seed=1
+            )
+        except UnrepresentableTrajectoryError as exc:
+            refusal = str(exc)
+    assert refusal == "", "a round-off gap set an unrepresentable window"
     assert rep.spectral.gap > 0.0
     _assert_legacy(rep.relaxation)
+
+
+class _GapSeenError(Exception):
+    """Stops ``diagnose`` once the relaxation layer has been handed its gap."""
+
+
+def _gap_handed_to_relaxation(
+    monkeypatch: pytest.MonkeyPatch, gap_of, cutoff_of=lambda cutoff: cutoff
+) -> tuple[float, float, float]:
+    """``(gap passed on, spectral gap, cutoff)`` for a forced spectral result."""
+    real = _diag.compute_spectral_layer
+    seen: list[float] = []
+    spectral_seen: list[tuple[float, float]] = []
+
+    def forced(L_super, rho_ss):  # type: ignore[no-untyped-def]
+        s = real(L_super, rho_ss)
+        cutoff = cutoff_of(s.zero_cutoff)
+        gap = gap_of(s.zero_cutoff)
+        spectral_seen.append((gap, cutoff))
+        return dataclasses.replace(s, gap=gap, zero_cutoff=cutoff)
+
+    def spy(*_args, gap, **_kwargs):  # type: ignore[no-untyped-def]
+        seen.append(gap)
+        raise _GapSeenError
+
+    monkeypatch.setattr(_diag, "compute_spectral_layer", forced)
+    monkeypatch.setattr(_diag, "compute_relaxation_layer", spy)
+    L, rho0, rss, _g = _random_spectator_system(0)
+    with warnings.catch_warnings(), pytest.raises(_GapSeenError):
+        warnings.simplefilter("ignore")
+        ls.diagnose(L, rho_initial=rho0, rho_steady_state=rss, bootstrap_B=5, seed=1)
+    return seen[0], *spectral_seen[0]
+
+
+@pytest.mark.parametrize("factor", [1.0 + 1e-12, 1.5, 30.0])
+def test_a_gap_just_above_the_cutoff_is_passed_on_unchanged(
+    monkeypatch: pytest.MonkeyPatch, factor: float
+) -> None:
+    """Upper edge: a looser rule (say ``10 * cutoff``) would drop real gaps."""
+    passed, gap, cutoff = _gap_handed_to_relaxation(monkeypatch, lambda c: factor * c)
+    assert gap > cutoff > 0.0
+    assert passed == gap
+
+
+@pytest.mark.parametrize("bad_cutoff", [-1.0, float("inf")])
+def test_an_unusable_cutoff_resolves_no_gap(
+    monkeypatch: pytest.MonkeyPatch, bad_cutoff: float
+) -> None:
+    """Fail closed: a stated but unusable cutoff accepts no gap as a rate."""
+    passed, gap, _cutoff = _gap_handed_to_relaxation(
+        monkeypatch, lambda _c: 1.0, lambda _c: bad_cutoff
+    )
+    assert gap == 1.0
+    assert passed == 0.0
+
+
+def test_a_withheld_nan_gap_stays_nan_and_takes_the_legacy_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NaN means "not measured"; it must become neither a rate nor gapless."""
+    passed, _gap, _cutoff = _gap_handed_to_relaxation(monkeypatch, lambda _c: float("nan"))
+    assert np.isnan(passed)
+    assert float(default_relaxation_grid(passed)[-1]) == _LEGACY_T_MAX
+
+
+@pytest.mark.parametrize("c", [1e-3, 1.0, 1e3])
+@pytest.mark.parametrize("rate", [1e-9, 1e-11, 1e-12])
+def test_a_real_small_gap_keeps_the_gap_scaled_window(c: float, rate: float) -> None:
+    """Negative control: a small but REAL gap must not be treated as round-off.
+
+    A qubit of frequency ``c`` damped at ``c * rate`` has the exact gap
+    ``c * rate / 2``. The cutoff is about ``1e3 * eps * c = 2.2e-13 * c``, so
+    the smallest rate sits only about twice above it. No eigenvalue is pinned:
+    the window is compared with the gap measured in the same run.
+    """
+    sm = np.array([[0.0, 1.0], [0.0, 0.0]], dtype=complex)
+    H = 0.5 * c * np.array([[1.0, 0.0], [0.0, -1.0]], dtype=complex)
+    L = ls.build_liouvillian(H, [sm], [c * rate])
+    rho0 = np.full((2, 2), 0.5, dtype=complex)
+    ground = np.array([[1.0, 0.0], [0.0, 0.0]], dtype=complex)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rep = ls.diagnose(
+            L, rho_initial=rho0, rho_steady_state=ground, bootstrap_B=5, seed=1
+        )
+    # Premise: a real gap, close to its exact value and above the cutoff.
+    assert rep.spectral.gap == pytest.approx(0.5 * c * rate, rel=0.05)
+    assert rep.spectral.gap > rep.spectral.zero_cutoff
+    assert rep.relaxation.t_grid_source in {"gap_scaled", "gap_scaled_multiscale"}
+    assert rep.relaxation.t_grid is not None
+    expected = default_relaxation_grid(rep.spectral.gap, fast_rate=None)
+    assert float(rep.relaxation.t_grid[-1]) == pytest.approx(
+        float(expected[-1]), rel=1e-12
+    )
 
 
 @pytest.mark.parametrize("c", [1e-3, 1.0, 1e3])
