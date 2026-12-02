@@ -19,6 +19,7 @@ RESOLVED gap keeps the gap-scaled window, bit for bit.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import warnings
@@ -171,16 +172,15 @@ def test_forced_positive_round_off_gap_takes_the_legacy_window(
     monkeypatch.setattr(_diag, "compute_spectral_layer", forced)
     _pos, neg = _draws_by_sign()
     L, rho0, rss, _g = _random_spectator_system(neg[0])
-    refusal = ""
+    rep = None
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
+        # On refusal rep stays None and the assertion below reports it.
+        with contextlib.suppress(UnrepresentableTrajectoryError):
             rep = ls.diagnose(
                 L, rho_initial=rho0, rho_steady_state=rss, bootstrap_B=5, seed=1
             )
-        except UnrepresentableTrajectoryError as exc:
-            refusal = str(exc)
-    assert refusal == "", "a round-off gap set an unrepresentable window"
+    assert rep is not None, "a round-off gap set an unrepresentable window"
     assert rep.spectral.gap > 0.0
     _assert_legacy(rep.relaxation)
 
@@ -214,7 +214,8 @@ def _gap_handed_to_relaxation(
     with warnings.catch_warnings(), pytest.raises(_GapSeenError):
         warnings.simplefilter("ignore")
         ls.diagnose(L, rho_initial=rho0, rho_steady_state=rss, bootstrap_B=5, seed=1)
-    return seen[0], *spectral_seen[0]
+    gap, cutoff = spectral_seen[0]
+    return seen[0], gap, cutoff
 
 
 @pytest.mark.parametrize("factor", [1.0 + 1e-12, 1.5, 30.0])
