@@ -35,6 +35,7 @@ from liouscope.numerics.projectors import (
     cluster_projectors,
     round_off_clusters,
 )
+from liouscope.numerics.scale import rate_scale
 
 _X = np.array([[0, 1], [1, 0]], dtype=complex)
 _Y = np.array([[0, -1j], [1j, 0]], dtype=complex)
@@ -159,11 +160,12 @@ def test_cluster_factor_is_hilbert_basis_invariant_and_matches_product_oracle() 
     ]
 
     L = _two_identical_qubits()
+    tol = 1e-9 * rate_scale(L)  # eigenvalue matching in the operator's units (#180)
     eigvals, K = petermann_factors(L)
     for lam, value in zip(eigvals, K, strict=True):
         pairs = [
             (i, j) for i in range(a.size) for j in range(a.size)
-            if abs(a[i] + a[j] - lam) < 1e-9
+            if abs(a[i] + a[j] - lam) < tol
         ]
         oracle = np.linalg.norm(sum(np.kron(P[i], P[j]) for i, j in pairs), 2) ** 2
         assert value == pytest.approx(oracle, rel=1e-9)
@@ -209,10 +211,11 @@ def test_v5_cluster_factor_equals_symmetry_resolved_petermann(g: float) -> None:
             for j, Kj in enumerate(_per_mode(w, left, right))
         ]
 
+    tol = 1e-9 * rate_scale(L)  # eigenvalue matching in the operator's units (#180)
     eigvals, K = petermann_factors(L)
     checked = 0
     for lam, value in zip(eigvals, K, strict=True):
-        same = [(Kj, k) for (w, Kj, k) in sector_modes if abs(w - lam) < 1e-9]
+        same = [(Kj, k) for (w, Kj, k) in sector_modes if abs(w - lam) < tol]
         sectors = [k for _Kj, k in same]
         if len(same) < 2 or len(set(sectors)) != len(sectors):
             continue  # not a cross-sector degeneracy: no independent oracle
@@ -233,7 +236,7 @@ def test_v5_cluster_factor_equals_eigenvector_subspace_projector(g: float) -> No
     decomp, _cert = certified_eig(np.asarray(L, dtype=complex))
     ev, left, right = decomp.eigenvalues, decomp.left_vectors, decomp.right_vectors
     assert left is not None
-    keep = np.abs(ev) > 1e-9
+    keep = np.abs(ev) > 1e-9 * rate_scale(L)
     groups = round_off_clusters(ev, np.flatnonzero(keep))
     assert len(groups) >= 10
     K = cluster_resolved_petermann(L, ev, left, right, keep)
@@ -327,7 +330,8 @@ def test_defective_cluster_keeps_its_per_mode_values() -> None:
         dtype=complex,
     )
     ev, left, right = sla.eig(L, left=True, right=True)
-    pair = np.flatnonzero(np.abs(ev + 1.0) < 1e-12)
+    tol = 1e-12 * rate_scale(L)  # in the operator's units (#180)
+    pair = np.flatnonzero(np.abs(ev + 1.0) < tol)
     assert [g.tolist() for g in round_off_clusters(ev)] == [pair.tolist()]
 
     (projector,) = cluster_projectors(L, reference_eigenvalues=ev, clusters=[pair])
@@ -336,7 +340,7 @@ def test_defective_cluster_keeps_its_per_mode_values() -> None:
     assert projector.departure > 1e10
     assert not projector.semisimple
 
-    K = cluster_resolved_petermann(L, ev, left, right, np.abs(ev) > 1e-12)
+    K = cluster_resolved_petermann(L, ev, left, right, np.abs(ev) > tol)
     assert np.all(K[pair] > 1e12)  # the per-mode divergence, as before
 
 
