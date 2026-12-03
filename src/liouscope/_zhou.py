@@ -44,6 +44,10 @@ How our bound differs from Eq.(16) (the reason for the "-coarser" status):
   Schatten-1 and Schatten-inf norms. These coincide only for rank-one /
   normal modes; in general ``sqrt(K_j) != C_j`` (neither dominates the
   other), so our prefactor is a *different* non-normality measure, not Zhou's.
+  On a repeated eigenvalue ``K_j`` is not defined per mode; the factors are
+  D9's, where a semisimple cluster reports the squared 2-norm of its spectral
+  projector ``||P_C||_2^2`` (finding 2026-12-03, see
+  :func:`liouscope.diagnostics.nonnormality.cluster_resolved_petermann`).
 * **Global vs. per-mode.** Zhou maximises ``(1/lambda_j) * log(N_mode C_j)``
   over *every* decaying mode (each with its own decay rate ``lambda_j``). We
   collapse this to a single global ``gap = lambda_min`` and a single global
@@ -72,8 +76,8 @@ from typing import Final
 
 import numpy as np
 
-from ._consts import EPS_DIV
 from ._types import ZhouPredictorResult
+from .diagnostics.nonnormality import cluster_resolved_petermann
 from .numerics.linalg import certified_eig, certified_eigvals
 
 # S6 re-audit 2026-06-04: the cited reference is independently verified to
@@ -244,22 +248,20 @@ def compute_zhou_predictor(
             vl, vr = decomp.left_vectors, decomp.right_vectors
             if vl is None:  # pragma: no cover - certified_eig sets left vectors
                 raise RuntimeError("certified_eig did not return left eigenvectors")
-            K_vals = []
-            for j in range(eigvals.size):
-                if not nonzero[j]:
-                    continue
-                r = vr[:, j]
-                l_vec = vl[:, j]
-                denom = abs(np.vdot(l_vec, r)) ** 2
-                # Same division-by-zero floor as nonnormality.petermann_factors
-                # (canonical EPS_DIV). A defective mode (denom -> 0) is skipped
-                # here rather than set to inf: an inf K_max would poison the
-                # finite t_upper bound. Anchor I (conj-pair retention) is moot
-                # for the predictor, which only needs K_max over finite modes.
-                if denom <= EPS_DIV:
-                    continue
-                K_vals.append((np.linalg.norm(r) ** 2 * np.linalg.norm(l_vec) ** 2) / denom)
-            petermann_factor = float(max(K_vals) if K_vals else 1.0)
+            # The SAME per-mode values D9 reports (finding 2026-12-03). This
+            # loop used to recompute them per eigenvector, and on a repeated
+            # eigenvalue that read the angle between two arbitrary vectors of
+            # one eigenspace: three independent depolarizing qubits -- a normal
+            # generator, K = 1 -- gave K_max = 1249 and widened the predicted
+            # window by ln(sqrt(1249)) / gap. Semisimple clusters now report
+            # their basis-invariant projector norm.
+            K_all = cluster_resolved_petermann(L_super, eigvals, vl, vr, nonzero)
+            # A mode whose overlap underflows the canonical EPS_DIV floor is
+            # ``inf`` there and is skipped here, as before: an inf K_max would
+            # poison the finite t_upper. Anchor I (conj-pair retention) is moot
+            # for the predictor, which only needs K_max over finite modes.
+            K_vals = K_all[nonzero & np.isfinite(K_all)]
+            petermann_factor = float(np.max(K_vals)) if K_vals.size else 1.0
 
     if gap <= 0:
         return ZhouPredictorResult(
