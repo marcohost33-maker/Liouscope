@@ -379,6 +379,66 @@ def test_ill_separated_defective_cluster_is_not_certified(delta: float) -> None:
     np.testing.assert_array_equal(K, untouched)
 
 
+def test_perturbed_sylvester_solve_is_no_measurement() -> None:
+    """``xTRSYL`` info = 1 yields no projector norm (review of PR #199).
+
+    ``L = diag(0, -1, -1, -2, -2)`` with ``L[1, 3] = L[3, 4] = 1e18``. The pair
+    at ``-1`` is exactly semisimple. Its Sylvester solution has entries ``1e18``
+    and ``1e36``, so ``||P_C||_2^2 = 1e72``. The eigenvalue gap 1 lies below
+    LAPACK's ``eps max|T_ij|``, so ``xTRSYL`` perturbs it, returns
+    ``||R||_2 = 2.0e31`` and ``info = 1``. D9 reported that as ``4.1e62`` for
+    both members. The per-mode values are kept now, and in this basis they are
+    the exact sector values ``1 + 1e36 + 1e72`` and 1.
+    """
+    L = np.diag([0.0, -1.0, -1.0, -2.0, -2.0]).astype(complex)
+    L[1, 3] = L[3, 4] = 1e18
+    ev, left, right = sla.eig(L, left=True, right=True)
+    pair = np.flatnonzero(ev == -1.0)  # triangular input: ``?geev`` returns the diagonal exactly
+    assert pair.size == 2
+
+    (projector,) = cluster_projectors(L, reference_eigenvalues=ev, clusters=[pair])
+    assert projector is not None
+    assert projector.norm == np.inf
+    assert not projector.semisimple
+
+    K = cluster_resolved_petermann(L, ev, left, right, ev != 0.0)
+    untouched = cluster_resolved_petermann(L, ev, left, right, np.zeros(ev.size, dtype=bool))
+    np.testing.assert_array_equal(K, untouched)
+    assert np.max(K[pair]) == pytest.approx(1e72, rel=1e-9)
+
+
+def test_projector_norm_whose_square_overflows_keeps_per_mode_values() -> None:
+    """``||P_C||_2 = 1e162`` is finite, its square is not (review of PR #199).
+
+    A semisimple pair at ``-1`` (departure 0) is coupled to an 18 x 18 Jordan
+    block at ``-1 - 1e-9``, so the Sylvester solution reaches ``1e-9 ** -18``.
+    Squaring that norm raised ``OverflowError`` inside D9 and D24, where the
+    per-mode formula had returned values. The pair keeps them now.
+    """
+    n = 21
+    L = np.zeros((n, n), dtype=complex)
+    L[1, 1] = L[2, 2] = -1.0
+    for k in range(3, n):
+        L[k, k] = -1.0 - 1e-9
+        if k + 1 < n:
+            L[k, k + 1] = 1.0
+    L[1, 3] = 1.0
+    ev, left, right = sla.eig(L, left=True, right=True)
+    tol = 1e-12 * rate_scale(L)  # in the operator's units (#180)
+    pair = np.flatnonzero(np.abs(ev + 1.0) < tol)
+    assert pair.size == 2
+
+    (projector,) = cluster_projectors(L, reference_eigenvalues=ev, clusters=[pair])
+    assert projector is not None and projector.semisimple
+    assert 1e155 < projector.norm < np.inf
+
+    K = cluster_resolved_petermann(L, ev, left, right, np.abs(ev) > tol)
+    untouched = cluster_resolved_petermann(L, ev, left, right, np.zeros(ev.size, dtype=bool))
+    np.testing.assert_array_equal(K, untouched)
+    petermann_factors(L)  # D9 end to end: no OverflowError
+    _zhou.compute_zhou_predictor(L, epsilon=1e-3)  # D24 end to end: no OverflowError
+
+
 # --- the two primitives ---------------------------------------------------------
 
 

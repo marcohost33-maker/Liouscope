@@ -67,9 +67,13 @@ __all__ = ["ClusterProjector", "cluster_projectors", "round_off_clusters"]
 class ClusterProjector:
     """Spectral-projector evidence for one eigenvalue cluster.
 
-    ``norm`` is ``||P_C||_2 >= 1``. It is ``inf`` when the Sylvester solution is
-    not representable, i.e. when the cluster is not separated from the rest of
-    the spectrum at all.
+    ``norm`` is ``||P_C||_2 >= 1``. It is ``inf`` when the cluster is not
+    separated from the rest of the spectrum at the arithmetic's resolution. In
+    that case the Sylvester solution is not representable, or ``xTRSYL`` had to
+    perturb an eigenvalue pair closer than ``eps max|T_ij|`` to solve at all
+    (``info = 1``). A perturbed solution belongs to another problem and can
+    understate the norm by orders of magnitude: ``2e31`` for a true ``1e36``
+    (review of PR #199).
 
     ``departure`` is ``||T11 - mu I||_F / (eps ||L||_F)``. It measures how far
     the computed cluster block is from a scalar multiple of the identity, in
@@ -295,13 +299,15 @@ def _one_cluster(
         T12 = np.asarray(T_ord[:m, m:], dtype=complex)
         T22 = np.asarray(T_ord[m:, m:], dtype=complex)
         try:
-            # ``T11 X - X T22 = scale * T12``. ``info = 1`` reports that LAPACK
-            # perturbed close eigenvalues of the two blocks to solve at all: the
-            # solution then belongs to a nearby problem and is large, which is
-            # the correct reading of a cluster barely separated from the rest.
-            X, scale, _info = trsyl(T11, T22, T12, trana="N", tranb="N", isgn=-1)
+            # ``T11 X - X T22 = scale * T12``.
+            X, scale, info_syl = trsyl(T11, T22, T12, trana="N", tranb="N", isgn=-1)
         except (ValueError, TypeError, np.linalg.LinAlgError, sla.LinAlgError):
             return None
+        if int(info_syl) != 0:
+            # ``info = 1``: LAPACK perturbed an eigenvalue pair of the two blocks
+            # to solve at all. The solution belongs to another problem and can
+            # understate ``||R||_2`` badly, so it is no measurement of this one.
+            return ClusterProjector(norm=float("inf"), departure=float("nan"))
         scale = float(scale)
         R = np.asarray(X, dtype=complex) / scale if scale > 0.0 else np.full_like(X, np.inf)
         if R.size == 0:

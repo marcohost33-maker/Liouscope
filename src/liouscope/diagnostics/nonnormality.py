@@ -267,6 +267,10 @@ def kreiss_grid_lower_bound(
     )
 
 
+#: The largest projector norm whose square is still a finite double.
+_LARGEST_SQUARABLE_NORM = float(np.sqrt(np.finfo(float).max))
+
+
 def cluster_resolved_petermann(
     L_super: np.ndarray,
     eigenvalues: np.ndarray,
@@ -296,7 +300,8 @@ def cluster_resolved_petermann(
       within unamplified round-off of ``mu I`` is treated the same way, even
       when rounding amplified by an ill-separated projector could explain the
       gap: an inconclusive test is no evidence of semisimplicity (see
-      :class:`~liouscope.numerics.projectors.ClusterProjector`).
+      :class:`~liouscope.numerics.projectors.ClusterProjector`). So does a
+      semisimple cluster whose ``||P_C||_2^2`` is not a finite double.
 
     Modes outside every cluster are untouched, so a spectrum without repeated
     eigenvalues gives exactly the per-mode values. One extra complex Schur form
@@ -320,7 +325,14 @@ def cluster_resolved_petermann(
             L_super, reference_eigenvalues=eigvals, clusters=groups
         )
         for members, projector in zip(groups, measured, strict=True):
-            if projector is not None and projector.semisimple:
+            # A square past the double range is no measurement. ``** 2`` on a
+            # Python float raises OverflowError there (review of PR #199), and
+            # ``inf`` would read as a value. Such a cluster keeps its per-mode values.
+            if (
+                projector is not None
+                and projector.semisimple
+                and projector.norm <= _LARGEST_SQUARABLE_NORM
+            ):
                 K_arr[members] = projector.norm**2
     return K_arr
 

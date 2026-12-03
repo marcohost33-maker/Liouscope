@@ -29,14 +29,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     Every member of a cluster that is semisimple at the arithmetic's resolution
     (`||T11 - mu I||_F <= 1e3 eps ||L||_F`: `L` is within round-off of an
     operator whose cluster is exactly semisimple) reports `||P_C||_2^2`.
-    The allowance is not scaled by `||P_C||_2`. Scaled, it admitted a Jordan
-    pair beside an eigenvalue `1e-7` away (`||P_C||_2 = 1e14`) as semisimple.
     That value is basis invariant, reduces to `K_j` for a simple eigenvalue, is
     exactly 1 for every cluster of a normal operator, and equals the largest
     per-sector factor when a symmetry with orthogonal sectors causes the
     degeneracy. D24 reads the same
     values through `cluster_resolved_petermann`. New module
     `liouscope.numerics.projectors`.
+  - **No claim without a measurement.** In each of these three cases the
+    cluster keeps its per-mode values:
+    - The semisimplicity allowance is not scaled by `||P_C||_2`. Scaled, it
+      admitted a Jordan pair beside an eigenvalue `1e-7` away
+      (`||P_C||_2 = 1e14`) as semisimple.
+    - A Sylvester solve that LAPACK had to perturb (`xTRSYL` info = 1) yields
+      no norm. Its solution understated a true `||P_C||_2^2 = 1e72` as
+      `4.1e62`.
+    - A squared norm past the double range (`||P_C||_2 = 1e162`) is no value
+      either, and it no longer raises `OverflowError`.
   - **What changes for results.** D9 `petermann_factors` / `petermann_max`, the
     stability report's `D9_petermann_max`, and D24's `petermann_factor` /
     `mixing_time_upper` change for generators with repeated eigenvalues:
