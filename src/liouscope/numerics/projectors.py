@@ -145,8 +145,8 @@ def round_off_clusters(
         if hi <= a + 1:
             continue
         gaps = np.abs(vals[order[a + 1 : hi]] - vals[order[a]])
-        for b in np.flatnonzero(gaps <= band) + a + 1:
-            ra, rb = _root(a), _root(int(b))
+        for offset in np.flatnonzero(gaps <= band):
+            ra, rb = _root(a), _root(a + 1 + int(offset))
             if ra != rb:
                 parent[ra] = rb
     members: dict[int, list[int]] = {}
