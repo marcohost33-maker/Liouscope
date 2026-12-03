@@ -44,7 +44,10 @@ $$
 
 with $\Delta$ the Liouvillian gap and $K_{\max}$ the worst-mode Petermann
 factor. The gap between them widens exactly when the generator is strongly
-non-normal — which is the regime LiouScope exists to flag.
+non-normal — which is the regime LiouScope exists to flag. $K_{\max}$ is D9's
+maximum: on a repeated eigenvalue each member reports the squared norm of the
+cluster's spectral projector, so a normal generator gives $K_{\max} = 1$
+however degenerate its spectrum is.
 
 ## Say what it is — and what it is not
 

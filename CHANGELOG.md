@@ -7,6 +7,55 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- **D9 / D24: repeated eigenvalues no longer inflate the Petermann factor
+  (finding 2026-12-03).**
+  - **The defect.** D9 computed `K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2`
+    per eigenvector, and the D24 predictor recomputed it the same way. On a
+    repeated eigenvalue `?geev` returns arbitrary, non-biorthogonal bases of the
+    right and the left eigenspace, so `K_j` measured the angle between two
+    unrelated vectors of one subspace. Measured on `n` independent depolarizing
+    qubits, an exactly normal generator where every true factor is 1:
+    `petermann_max` = 2.48 / 1249 / 204.5 for `n` = 2 / 3 / 4, and D24's
+    `mixing_time_upper` grew by `ln(sqrt(K)) / gap`. Two identical driven,
+    damped qubits (true value 5.25) gave 5.27 in the plain basis and anything
+    from 4.70 to 16.4 in six random Hilbert-space bases of the same generator,
+    so the F1 leg `petermann_max > 5` flipped with the coordinates. The
+    pre-fix values depend on the LAPACK build (these: Linux x86-64,
+    scipy-openblas).
+  - **The fix.** Eigenvalues the arithmetic does not separate (the #108
+    round-off band, closed transitively) form a cluster. One complex Schur form
+    reordered with `xTRSEN` and the Sylvester equation `T11 R - R T22 = T12`
+    (`xTRSYL`) give `||P_C||_2 = sqrt(1 + ||R||_2^2)`, the issue-#168 method.
+    Every member of a cluster that is semisimple at the arithmetic's resolution
+    (`||T11 - mu I||_F <= 1e3 eps ||L||_F ||P_C||_2`) reports `||P_C||_2^2`.
+    That value is basis invariant, reduces to `K_j` for a simple eigenvalue, is
+    exactly 1 for every cluster of a normal operator, and equals the largest
+    per-sector factor when a symmetry with orthogonal sectors causes the
+    degeneracy. D24 reads the same
+    values through `cluster_resolved_petermann`. New module
+    `liouscope.numerics.projectors`.
+  - **What changes for results.** D9 `petermann_factors` / `petermann_max`, the
+    stability report's `D9_petermann_max`, and D24's `petermann_factor` /
+    `mixing_time_upper` change for generators with repeated eigenvalues:
+    identical subsystems, symmetric lattices, U(1)-symmetric models. They
+    move in either direction, because a member's basis-dependent value could
+    understate the cluster's factor as well as overstate it: V5 Jaynes-Cummings
+    (`kappa = 1`, `n_max = 2`) moves from 56.4 to 35.4 at `g = 0.05` and from
+    2637 to 2982 at `g = 0.24`. The F1 Petermann leg can flip where the old
+    value was a basis artefact. A spectrum without repeated eigenvalues gives
+    bit-identical values.
+  - **Unchanged.** Defective clusters (exceptional points) keep their
+    diverging per-mode values. The finite norm of the generalised-eigenspace
+    projector would hide the EP, and V5 still grows by orders of magnitude
+    towards `g = kappa/4`. All anchors. D24's formulas and claim status.
+  - **Limits.** Clusters are found with the forward round-off band. A
+    semisimple cluster of a strongly non-normal operator that `?geev` splits by
+    more than the band keeps its per-mode values, and so does a cluster the
+    Schur form does not reproduce. Cost: one extra Schur form and one
+    reordering per cluster, only when a cluster exists. For depolarizing
+    qubits, the worst case of large clusters, `petermann_factors` took
+    0.21 -> 0.51 s at dimension 256 and 1.6 -> 6.7 s at dimension 1024 (four
+    cores). MANIFEST_SCHEMA is unchanged.
 - **The resolvent norm abstains below the rounding floor (NR-R12-01).**
   A valid GKSL generator (n = 144) at its stationary shift `z = 0` returned
   `~1e15` from all three `||(zI - L)^{-1}||_2` paths (dense inverse + SVD,
