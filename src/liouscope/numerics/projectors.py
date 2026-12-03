@@ -71,18 +71,36 @@ class ClusterProjector:
     not representable, i.e. when the cluster is not separated from the rest of
     the spectrum at all.
 
-    ``departure`` is ``||T11 - mu I||_F / (eps ||L||_F ||P_C||_2)``. It measures
-    how far the cluster block is from a scalar multiple of the identity, in
-    units of the round-off it can carry. The computed Schur form is the exact
-    Schur form of ``L + E`` with ``||E||_F = O(eps ||L||_F)``. For an exactly
-    semisimple cluster that perturbation also rotates the invariant subspace,
-    which couples ``T12`` into the computed block and amplifies the error by
-    ``||R||_2 <= ||P_C||_2``. The scale is therefore ``eps ||L||_F ||P_C||_2``.
-    Every factor in it is invariant under a unitary change of basis, and the
-    ratio is invariant under a change of rate unit. Measured: at most 4.8 for
-    the semisimple clusters of the depolarizing (dimension up to 1024),
-    symmetric-qubit and Jaynes-Cummings fixtures, against ``1.7e15`` for the
-    exact Jordan pair of ``tests/test_zhou.py``.
+    ``departure`` is ``||T11 - mu I||_F / (eps ||L||_F)``. It measures how far
+    the computed cluster block is from a scalar multiple of the identity, in
+    units of the backward error of the Schur form. That form is the exact Schur
+    form of ``L + E`` with ``||E||_F = O(eps ||L||_F)``. Replacing ``T11`` by
+    ``mu I`` gives an operator whose cluster is exactly semisimple. A small
+    departure therefore puts ``L`` within round-off of such an operator, and
+    double precision cannot tell the two apart. Both norms are invariant under
+    a unitary change of basis, and the ratio is invariant under a change of
+    rate unit.
+
+    The scale is deliberately NOT multiplied by ``||P_C||_2``. Rounding does
+    move the block of an exactly semisimple cluster by up to about
+    ``||R||_2 ||E||``, because the perturbation rotates the invariant subspace
+    and couples ``T12`` in. An allowance of ``eps ||L||_F ||P_C||_2`` would admit
+    a nilpotent coupling of the same size, though. Next to a close eigenvalue,
+    ``||P_C||_2`` exceeds ``1e13`` and the allowance reaches the size of the
+    operator: a Jordan pair beside an eigenvalue ``1e-7`` away was certified
+    semisimple that way (review of PR #199). Such a test is inconclusive, and an
+    inconclusive test is no evidence of semisimplicity. An ill-separated
+    semisimple cluster whose block rounding moves past the factor therefore
+    keeps its per-mode values, like a cluster that ``?geev`` splits past the band.
+
+    Measured: at most 53 on the semisimple clusters of the test fixtures. That
+    covers depolarizing qubits up to dimension 1024 (4.8), identical driven
+    qubits in rotated and rescaled bases (2.6), and Jaynes-Cummings with
+    ``n_max = 2, 3`` up to ``g = 0.249`` (53). The exact Jordan pair of
+    ``tests/test_zhou.py`` measures ``1.7e15``, and the Jordan pair beside a
+    close eigenvalue ``2.0e15``. The first semisimple cluster these fixtures
+    decline is Jaynes-Cummings at ``g = 0.2499``, ``1e-4`` from its exceptional
+    point: ``||P_C||_2 = 5644`` and a departure of ``1.2e3``.
     """
 
     norm: float
@@ -93,9 +111,11 @@ class ClusterProjector:
         """The cluster is semisimple at the arithmetic's resolution.
 
         ``departure`` must sit inside the #108 factor ``ZERO_MODE_EPS_FACTOR``,
-        the library's "indistinguishable at double precision" margin. A
-        non-finite norm or departure never qualifies (fail-closed: the caller
-        then keeps its per-mode values).
+        the library's "indistinguishable at double precision" margin. That is
+        the factor of the band that formed the cluster, and like the band it is
+        not amplified by a condition number. A non-finite norm or departure
+        never qualifies. Every other outcome, defective or only inconclusive,
+        is fail-closed: the caller keeps its per-mode values.
         """
         return bool(
             np.isfinite(self.norm)
@@ -298,7 +318,8 @@ def _one_cluster(
         return ClusterProjector(norm=float("inf"), departure=float("nan"))
     mu = complex(np.trace(T11)) / m
     distance = float(np.linalg.norm(T11 - mu * np.eye(m, dtype=complex)))
-    scale_of_round_off = float(np.finfo(float).eps) * frobenius * norm
+    # Not amplified by ``norm``: see ``ClusterProjector`` (review of PR #199).
+    scale_of_round_off = float(np.finfo(float).eps) * frobenius
     if scale_of_round_off > 0.0:
         departure = distance / scale_of_round_off
     else:  # pragma: no cover - only the zero operator, which has no clusters to report

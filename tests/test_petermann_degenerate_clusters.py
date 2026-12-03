@@ -23,6 +23,7 @@ import pytest
 import scipy.linalg as sla
 
 from liouscope import _zhou, build_liouvillian
+from liouscope._consts import ZERO_MODE_EPS_FACTOR
 from liouscope.diagnostics.nonnormality import (
     cluster_resolved_petermann,
     compute_nonnormality_layer,
@@ -342,6 +343,40 @@ def test_defective_cluster_keeps_its_per_mode_values() -> None:
 
     K = cluster_resolved_petermann(L, ev, left, right, np.abs(ev) > tol)
     assert np.all(K[pair] > 1e12)  # the per-mode divergence, as before
+
+
+@pytest.mark.parametrize("delta", [1e-7, 1e-9])
+def test_ill_separated_defective_cluster_is_not_certified(delta: float) -> None:
+    """A Jordan pair beside a close eigenvalue stays DEFECTIVE (review of PR #199).
+
+    ``B = [[-1, 1, 0], [0, -1, 1], [0, 0, -1 - delta]]``. The pair at ``-1`` is a
+    Jordan block, and ``-1 - delta`` lies outside the round-off band, so only the
+    pair is grouped. Its projector norm grows like ``delta**-2`` (``1e14`` and
+    ``1e18``). The first version of the fix scaled the round-off allowance by
+    that norm. The ratio then came out at 20 and 0.002, the pair was certified
+    semisimple, and D9 reported ``||P_C||^2 = 1e28`` / ``1e36`` instead of the
+    per-mode ``2.0e45`` / ``2.0e49``. Against the unamplified round-off
+    ``eps ||L||_F`` the departure is the Jordan coupling itself, ``2.0e15``.
+    """
+    L = np.zeros((4, 4), dtype=complex)
+    L[1:, 1:] = [[-1.0, 1.0, 0.0], [0.0, -1.0, 1.0], [0.0, 0.0, -1.0 - delta]]
+    ev, left, right = sla.eig(L, left=True, right=True)
+    tol = 1e-12 * rate_scale(L)  # in the operator's units (#180)
+    pair = np.flatnonzero(np.abs(ev + 1.0) < tol)
+    keep = np.abs(ev) > tol
+    assert [g.tolist() for g in round_off_clusters(ev, np.flatnonzero(keep))] == [pair.tolist()]
+
+    (projector,) = cluster_projectors(L, reference_eigenvalues=ev, clusters=[pair])
+    assert projector is not None
+    # The fixture is the hazard: a norm-scaled allowance admits this coupling.
+    assert projector.departure <= ZERO_MODE_EPS_FACTOR * projector.norm
+    assert projector.departure > 1e10
+    assert not projector.semisimple
+
+    # Every mode keeps exactly the value it has when no cluster is examined.
+    K = cluster_resolved_petermann(L, ev, left, right, keep)
+    untouched = cluster_resolved_petermann(L, ev, left, right, np.zeros(ev.size, dtype=bool))
+    np.testing.assert_array_equal(K, untouched)
 
 
 # --- the two primitives ---------------------------------------------------------

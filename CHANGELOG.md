@@ -27,7 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     reordered with `xTRSEN` and the Sylvester equation `T11 R - R T22 = T12`
     (`xTRSYL`) give `||P_C||_2 = sqrt(1 + ||R||_2^2)`, the issue-#168 method.
     Every member of a cluster that is semisimple at the arithmetic's resolution
-    (`||T11 - mu I||_F <= 1e3 eps ||L||_F ||P_C||_2`) reports `||P_C||_2^2`.
+    (`||T11 - mu I||_F <= 1e3 eps ||L||_F`: `L` is within round-off of an
+    operator whose cluster is exactly semisimple) reports `||P_C||_2^2`.
+    The allowance is not scaled by `||P_C||_2`. Scaled, it admitted a Jordan
+    pair beside an eigenvalue `1e-7` away (`||P_C||_2 = 1e14`) as semisimple.
     That value is basis invariant, reduces to `K_j` for a simple eigenvalue, is
     exactly 1 for every cluster of a normal operator, and equals the largest
     per-sector factor when a symmetry with orthogonal sectors causes the
@@ -51,7 +54,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - **Limits.** Clusters are found with the forward round-off band. A
     semisimple cluster of a strongly non-normal operator that `?geev` splits by
     more than the band keeps its per-mode values, and so does a cluster the
-    Schur form does not reproduce. Cost: one extra Schur form and one
+    Schur form does not reproduce. So does an ill-separated semisimple cluster
+    whose block rounding moves past the unamplified allowance. The first such
+    cluster on the test fixtures is V5 at `g = 0.2499`, `1e-4` from the EP
+    (`||P_C||_2 = 5644`). Its `K_max` there is 3.181e7 instead of 3.185e7. Cost: one extra Schur form and one
     reordering per cluster, only when a cluster exists. For depolarizing
     qubits, the worst case of large clusters, `petermann_factors` took
     0.21 -> 0.51 s at dimension 256 and 1.6 -> 6.7 s at dimension 1024 (four

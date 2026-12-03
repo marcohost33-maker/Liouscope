@@ -289,10 +289,14 @@ def cluster_resolved_petermann(
       2026-12-03, see :mod:`liouscope.numerics.projectors`). ``||P_C||_2^2`` is
       basis invariant, reduces to ``K_j`` for a simple eigenvalue, and is exactly
       1 for every cluster of a normal operator.
-    * **defective, or not located in the Schur form** -- the per-mode values are
-      kept. At an exceptional point the true per-mode factor diverges, and the
-      large computed values carry that divergence (V5). A finite projector norm
-      would hide it.
+    * **defective, not certified, or not located in the Schur form** -- the
+      per-mode values are kept. At an exceptional point the true per-mode
+      factor diverges, and the large computed values carry that divergence
+      (V5). A finite projector norm would hide it. A cluster whose block is not
+      within unamplified round-off of ``mu I`` is treated the same way, even
+      when rounding amplified by an ill-separated projector could explain the
+      gap: an inconclusive test is no evidence of semisimplicity (see
+      :class:`~liouscope.numerics.projectors.ClusterProjector`).
 
     Modes outside every cluster are untouched, so a spectrum without repeated
     eigenvalues gives exactly the per-mode values. One extra complex Schur form
@@ -341,7 +345,8 @@ def petermann_factors(
     property of the operator only for a simple eigenvalue. Every member of a
     cluster that is semisimple at the arithmetic's resolution reports the
     cluster's invariant ``||P_C||_2^2`` instead, while defective clusters
-    (exceptional points) keep their diverging per-mode values; see
+    (exceptional points), and clusters the arithmetic cannot certify as
+    semisimple, keep their per-mode values; see
     :func:`cluster_resolved_petermann`. Measured before the change on ``n``
     independent depolarizing qubits, an exactly normal generator: ``K_max =
     2.48 / 1249 / 204.5`` for ``n = 2 / 3 / 4``; every factor is now 1.
