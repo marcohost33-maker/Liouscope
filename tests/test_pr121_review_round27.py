@@ -180,13 +180,13 @@ def test_supplied_values_are_validated_before_certification_is_bypassed(
     assert result.converged is want_converged
     if want_converged:
         assert np.isfinite(result.mixing_time_lower)
-        assert np.isfinite(result.mixing_time_upper)
-        assert result.mixing_time_upper >= result.mixing_time_lower
+        assert np.isfinite(result.mixing_time_predictor)
+        assert result.mixing_time_predictor >= result.mixing_time_lower
     else:
         # An unconverged record must not carry a usable-looking window: the
         # defect was precisely a NaN bound travelling under ``converged=True``.
         assert not np.isfinite(result.mixing_time_lower)
-        assert not np.isfinite(result.mixing_time_upper)
+        assert not np.isfinite(result.mixing_time_predictor)
     # The record honours what the caller passed, so a manifest reader can see
     # WHICH supplied value made the predictor abstain.
     if gap is not None:

@@ -15,7 +15,8 @@ Honesty about implementation status is part of the contract:
   implemented** in this repository; the reserved-slot contract is itself
   tested (`tests/test_reserved_slots.py`).
 - **D24** (Zhou mixing-time predictor) ships as an opt-in frozen module with
-  claim status `reference-verified-bound-coarser`
+  claim status `reference-verified-predictor-not-a-bound`: a proven
+  mixing-time bracket plus a Zhou-type predictor that bounds nothing
   (see {doc}`../how-to/zhou-mixing-time`).
 
 ## The layers

@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+- **D24: Zhou's Eq. (16) is cited as the paper states it (follow-up to #201).**
+  The `liouscope._zhou` module docstring quoted it as `t_mix(eps) <= ...`.
+  arXiv:2601.06256v3 writes `\lesssim` and calls it "a conservative sufficient
+  upper bound on the mixing time ... up to constants of order unity", with the
+  accuracy in the trace distance `||.||_1 / 2` (paper Eq. 2) and for a
+  diagonalisable generator; Jordan blocks add polynomial factors in `t`
+  (paper footnote 2). The docstring now says so and states `eta = eps / 2` in
+  the module's trace-norm convention. No value or code path changes.
+- **"Certified" is reserved only among D24's bound field names.** `_types.py`,
+  the `_zhou` docstring, the how-to and the #201 entry below said the package
+  reserves "certified" for interval enclosures, yet `certified_eig`,
+  `certified_nonzero_modes` and the zero-mode certificate use the word for
+  floating-point certificates. The sentence now covers only D24's bound field
+  names, which is where the rename `mixing_time_upper_certified ->
+  mixing_time_upper_numerical` applied it.
+
 ### Fixed
 - **The default relaxation window reads the resolved gap (PR #193 x PR #197,
   007acc2 integration review 2026-11-23; `claim_status: pending`).** #193
@@ -120,6 +137,161 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     - A hand-built `SpectralResult` that records neither a cutoff nor a
       certificate tolerance keeps the threshold 0. No spectral layer ran, so
       there is no resolution to state.
+- **D24: each mixing time now states what it guarantees, and a proven upper
+  bound joins the proven lower one (finding 2026-12-04).**
+  - **The defect.** `liouscope._zhou` defined the mixing time with the trace
+    distance and called both of its times bounds (`claim_status`
+    `reference-verified-bound-coarser`). Neither statement held:
+    - `mixing_time_lower = ln(1/eps)/gap` overstates the trace-distance mixing
+      time. A depolarizing qubit mixes at `ln(500) = 6.2146` in the trace
+      distance, against the reported 6.9078 (`eps = 1e-3`).
+    - `mixing_time_upper = ln(sqrt(K_max)/eps)/gap` is not an upper bound in
+      any norm. `n` independent dephasing qubits (a normal generator,
+      `K_max = 1`, gap 1) leave the product state `|+>^n` at trace norm
+      `eps + eps^2/2` (`n = 2`) and `1.5 eps` (`n = 3`) at the predicted time,
+      and above `eps` in the trace distance from `n = 7` on. The time omits
+      Zhou's `N_mode` factor. Because it weights every mode with the slowest
+      rate, it can also lie above a proven upper bound.
+  - **The fix.**
+    - The norm is the trace norm `||.||_1`, twice the trace distance. Every
+      reported number was already computed in it. The module docstring,
+      `ZhouPredictorResult`, the how-to and the README now say so, and
+      `epsilon = 2 * eps_D` converts a trace-distance accuracy.
+    - In that norm `mixing_time_lower` is a proven lower bound for every GKSL
+      generator. The proof is in the module docstring: a pure state that
+      maximises `|<psi|A|psi>|` for an eigen-observable `A` of the slowest mode
+      stays at least `e^{-gap t}` away from its stationary limit. It covers
+      complex, degenerate and defective slowest modes, and one dephasing qubit
+      attains it. Values unchanged.
+    - The Zhou-type predictor is renamed `mixing_time_upper` ->
+      `ZhouPredictorResult.mixing_time_predictor` (owner decision 2026-12-04).
+      Values unchanged; `CLAIM_STATUS` is now
+      `reference-verified-predictor-not-a-bound`, and
+      `mixing_time_upper_bound()` documents that it rescales the predictor.
+      The old name stays readable as a deprecated alias; see **Deprecated**.
+    - New field `ZhouPredictorResult.mixing_time_upper_numerical`. It is the
+      first time at which `sqrt(d) sum_C ||P_C||_2 e^{Re(lambda_C) t}` reaches
+      `eps`, summed over the decaying eigenvalue clusters with D9's
+      cluster-projector norms. Each rate is relaxed by its first-order
+      eigenvalue uncertainty `1e3 eps_mach ||L||_F ||P_C||_2`. The value is a
+      proven upper bound when every decaying cluster is semisimple at the
+      arithmetic's resolution, and basis invariant on repeated eigenvalues,
+      where a per-mode sum over LAPACK's eigenvectors would not even be a
+      decomposition. It is `inf` (no claim) for a defective or uncertified
+      cluster, a non-finite factor, a relaxed rate that is not negative, a
+      non-square dimension, a caller-supplied `petermann_factor`, and every
+      unconverged record. The field defaults to `inf`. It is called
+      *numerical*, not *certified* (owner decision 2026-12-04): the bound is
+      proven, but evaluated in floating point without an interval enclosure,
+      and among D24's bound field names "certified" is kept for enclosures.
+    - New helper `liouscope.diagnostics.nonnormality.resolve_mode_clusters`
+      returns D9's factors together with each cluster's projector norm (`inf`
+      where uncertified). `cluster_resolved_petermann` returns the same
+      factors as before.
+  - **Evidence.** `tests/test_zhou.py` runs the lower bound's witness on seven
+    generators: complex, degenerate and non-normal slowest modes, and the
+    equality case. It reproduces the predictor's two- and three-qubit
+    counterexamples, and a random qutrit generator on which the predictor
+    (4.626) exceeds the numerical upper bound (4.422). It checks that
+    bound against `sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps` through `expm`, SVD
+    and null spaces, a path independent of D24's. One dephasing or
+    depolarizing qubit gives the closed form `ln(sqrt(2)/eps)`.
+  - **Limits.**
+    - The bound spends `sqrt(d) ||P_C||_2` on every cluster. Zhou's per-mode
+      `C_j` could tighten a simple eigenvalue's term by up to `ln(d)/gap`.
+    - A stiff, strongly non-normal operator gets `inf` once the eigenvalue
+      allowance reaches its rates.
+    - The inequality is proven, but the value is computed in floating point
+      with a first-order eigenvalue allowance. It is not an interval-arithmetic
+      enclosure and must not be called certified.
+    - `rho_inf` is each initial state's own stationary limit. With several
+      stationary states (pure dephasing), the times measure convergence to
+      that limit, not mixing towards one fixed state, which never happens
+      there. The lower bound holds in both readings; the numerical upper bound
+      holds only in the first.
+    - The numerical upper bound must NOT be described as making the predictor
+      a bound, or as a bound at exceptional points.
+    - MANIFEST_SCHEMA is unchanged: D24 is opt-in and not part of the run
+      manifest.
+
+### Deprecated
+- **D24: `ZhouPredictorResult.mixing_time_upper`** (owner decision
+  2026-12-04). Use `mixing_time_predictor`, which holds the same value; the
+  old name read as an upper bound, which the predictor is not. Reading the old
+  attribute still works and returns that value bit for bit, but emits a
+  `DeprecationWarning`. Migration notes:
+  - The alias is read-only. Constructing `ZhouPredictorResult` or calling
+    `dataclasses.replace` with the keyword `mixing_time_upper` raises
+    `TypeError`; pass `mixing_time_predictor`.
+  - Field-based serialisation (`dataclasses.fields`, `dataclasses.asdict`)
+    and `repr` show the key `mixing_time_predictor` instead of
+    `mixing_time_upper`. No package writer serialises this record (D24 is not
+    part of `DiagnosticReport` or the run manifest).
+  - `mixing_time_upper_bound()` keeps its name and still returns the
+    predictor, rescaled; it does not warn.
+- **D9 / D24: repeated eigenvalues no longer inflate the Petermann factor
+  (finding 2026-12-03).**
+  - **The defect.** D9 computed `K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2`
+    per eigenvector, and the D24 predictor recomputed it the same way. On a
+    repeated eigenvalue `?geev` returns arbitrary, non-biorthogonal bases of the
+    right and the left eigenspace, so `K_j` measured the angle between two
+    unrelated vectors of one subspace. Measured on `n` independent depolarizing
+    qubits, an exactly normal generator where every true factor is 1:
+    `petermann_max` = 2.48 / 1249 / 204.5 for `n` = 2 / 3 / 4, and D24's
+    `mixing_time_upper` grew by `ln(sqrt(K)) / gap`. Two identical driven,
+    damped qubits (true value 5.25) gave 5.27 in the plain basis and anything
+    from 4.70 to 16.4 in six random Hilbert-space bases of the same generator,
+    so the F1 leg `petermann_max > 5` flipped with the coordinates. The
+    pre-fix values depend on the LAPACK build (these: Linux x86-64,
+    scipy-openblas).
+  - **The fix.** Eigenvalues the arithmetic does not separate (the #108
+    round-off band, closed transitively) form a cluster. One complex Schur form
+    reordered with `xTRSEN` and the Sylvester equation `T11 R - R T22 = T12`
+    (`xTRSYL`) give `||P_C||_2 = sqrt(1 + ||R||_2^2)`, the issue-#168 method.
+    Every member of a cluster that is semisimple at the arithmetic's resolution
+    (`||T11 - mu I||_F <= 1e3 eps ||L||_F`: `L` is within round-off of an
+    operator whose cluster is exactly semisimple) reports `||P_C||_2^2`.
+    That value is basis invariant, reduces to `K_j` for a simple eigenvalue, is
+    exactly 1 for every cluster of a normal operator, and equals the largest
+    per-sector factor when a symmetry with orthogonal sectors causes the
+    degeneracy. D24 reads the same
+    values through `cluster_resolved_petermann`. New module
+    `liouscope.numerics.projectors`.
+  - **No claim without a measurement.** In each of these three cases the
+    cluster keeps its per-mode values:
+    - The semisimplicity allowance is not scaled by `||P_C||_2`. Scaled, it
+      admitted a Jordan pair beside an eigenvalue `1e-7` away
+      (`||P_C||_2 = 1e14`) as semisimple.
+    - A Sylvester solve that LAPACK had to perturb (`xTRSYL` info = 1) yields
+      no norm. Its solution understated a true `||P_C||_2^2 = 1e72` as
+      `4.1e62`.
+    - A squared norm past the double range (`||P_C||_2 = 1e162`) is no value
+      either, and it no longer raises `OverflowError`.
+  - **What changes for results.** D9 `petermann_factors` / `petermann_max`, the
+    stability report's `D9_petermann_max`, and D24's `petermann_factor` /
+    `mixing_time_upper` change for generators with repeated eigenvalues:
+    identical subsystems, symmetric lattices, U(1)-symmetric models. They
+    move in either direction, because a member's basis-dependent value could
+    understate the cluster's factor as well as overstate it: V5 Jaynes-Cummings
+    (`kappa = 1`, `n_max = 2`) moves from 56.4 to 35.4 at `g = 0.05` and from
+    2637 to 2982 at `g = 0.24`. The F1 Petermann leg can flip where the old
+    value was a basis artefact. A spectrum without repeated eigenvalues gives
+    bit-identical values.
+  - **Unchanged.** Defective clusters (exceptional points) keep their
+    diverging per-mode values. The finite norm of the generalised-eigenspace
+    projector would hide the EP, and V5 still grows by orders of magnitude
+    towards `g = kappa/4`. All anchors. D24's formulas and claim status.
+  - **Limits.** Clusters are found with the forward round-off band. A
+    semisimple cluster of a strongly non-normal operator that `?geev` splits by
+    more than the band keeps its per-mode values, and so does a cluster the
+    Schur form does not reproduce. So does an ill-separated semisimple cluster
+    whose block rounding moves past the unamplified allowance. The first such
+    cluster on the test fixtures is V5 at `g = 0.2499`, `1e-4` from the EP
+    (`||P_C||_2 = 5644`). Its `K_max` there is 3.181e7 instead of 3.185e7. Cost: one extra Schur form and one
+    reordering per cluster, only when a cluster exists. For depolarizing
+    qubits, the worst case of large clusters, `petermann_factors` took
+    0.21 -> 0.51 s at dimension 256 and 1.6 -> 6.7 s at dimension 1024 (four
+    cores). MANIFEST_SCHEMA is unchanged.
 - **The resolvent norm abstains below the rounding floor (NR-R12-01).**
   A valid GKSL generator (n = 144) at its stationary shift `z = 0` returned
   `~1e15` from all three `||(zI - L)^{-1}||_2` paths (dense inverse + SVD,

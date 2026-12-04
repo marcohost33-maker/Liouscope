@@ -30,7 +30,12 @@ Eigenvector condition / Petermann factors
 : The excitation of a mode is weighted by how non-orthogonal its left and
   right eigenvectors are (D9). A large Petermann factor means a mode that is
   spectrally fast can still dominate the observed dynamics for a long time
-  — the Mori–Shirai overlap amplification (family F1).
+  — the Mori–Shirai overlap amplification (family F1). A repeated eigenvalue
+  has no per-mode factor: its eigenvectors are only defined up to a change of
+  basis inside the eigenspace. Each member of such a cluster therefore reports
+  the squared norm of the cluster's spectral projector, which is 1 for every
+  normal operator. At an exceptional point (a defective eigenvalue) the factor
+  diverges, and that divergence is reported unchanged.
 
 Pseudospectra
 : For non-normal operators, eigenvalues are unstable under perturbation: the
@@ -78,5 +83,7 @@ collapse them:
 
 The one place a user might want a single number back — "how long until
 mixed?" — is served by the opt-in D24 Zhou predictor, which answers with a
-*bracket* $[t_{\text{lower}}, t_{\text{upper}}]$ whose width is itself a
-non-normality diagnostic (see {doc}`../how-to/zhou-mixing-time`).
+proven *bracket* $[t_{\text{lower}}, t_{\text{upper}}^{\text{num}}]$ and a
+Zhou-type predictor whose distance above $t_{\text{lower}}$,
+$\ln\sqrt{K_{\max}}/\Delta$, is itself a non-normality diagnostic (see
+{doc}`../how-to/zhou-mixing-time`).

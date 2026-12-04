@@ -10,7 +10,7 @@ Each guide assumes you already know the basics from the
 - {doc}`ensemble-evidence` — supply typed `EnsembleEvidence` so an A11
   (quantum-Mpemba) call can rise above the single-state evidence floor.
 - {doc}`zhou-mixing-time` — opt in to the D24 Zhou mixing-time predictor and
-  read its bounds with the correct claim status.
+  tell its proven bounds from the predictor.
 
 Runnable end-to-end references live in `examples/` and `benchmarks/` in the
 repository.

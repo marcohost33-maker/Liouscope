@@ -168,14 +168,24 @@ in this repository**; D24 ships as an opt-in module.
 | **U/G — Uncertainty & Governance** | U0-U2, D24 | bootstrap CIs (BC / BCa-delete1, estimator reported per run), AICc model selection M0..M3b, GLS+AR(1); manifest export; Zhou mixing-time predictor (opt-in, frozen) | `fitting/`, `diagnostics/uncertainty.py`, `io/manifest.py`, `_zhou.py` |
 
 The Zhou predictor (D24) is opt-in and lives in `liouscope._zhou`; see CHANGELOG.
-Its `claim_status` is **reference-verified-bound-coarser** — the cited reference
-(Yi-Neng Zhou, "Universal Predictors for Mixing Time more than Liouvillian Gap",
-arXiv:2601.06256, v3 2026-05-20) was independently verified (re-audit
-2026-06-04). Our implemented upper bound is in the same family as Zhou's Eq.(16)
-and exact in the normal-mode limit, but uses the Petermann (Schatten-2) factor
-with a global gap/K_max rather than Zhou's per-mode trace-norm factor `C_j`, so
-it is a related, generally coarser surrogate (not a verbatim Eq.(16)). See the
-`liouscope._zhou` module docstring and `CLAIM_STATUS` for the exact differences.
+Its `claim_status` is **reference-verified-predictor-not-a-bound** — the cited
+reference (Yi-Neng Zhou, "Universal Predictors for Mixing Time more than
+Liouvillian Gap", arXiv:2601.06256, v3 2026-05-20) was independently verified
+(re-audit 2026-06-04). Mixing times are measured in the trace norm
+`||rho(t) - rho_inf||_1`, twice the trace distance, towards each initial
+state's own stationary limit `rho_inf`. With several stationary states, as in
+pure dephasing, this is not mixing towards one fixed state. `mixing_time_lower =
+ln(1/eps)/gap` is a proven lower bound for every GKSL generator.
+`mixing_time_upper_numerical` is a proven upper bound built from D9's
+spectral-projector norms, evaluated in floating point without an
+interval enclosure, and `inf` when a decaying eigenvalue cluster is not
+semisimple at the arithmetic's resolution. `mixing_time_predictor =
+ln(sqrt(K_max)/eps)/gap` (formerly `mixing_time_upper`, now a deprecated
+alias that warns) is in the
+family of Zhou's Eq.(16) but omits its `N_mode` factor and uses the Petermann
+(Schatten-2) factor with a global gap/K_max: it is a predictor and no bound —
+two independent dephasing qubits already mix later. See the `liouscope._zhou`
+module docstring for the proofs and `CLAIM_STATUS`.
 
 ---
 

@@ -7,7 +7,10 @@ pi-weighted adjoint (FIX-6).
 
 D9 -- :func:`petermann_factors`. Mode-resolved condition numbers
 ``K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2``. Anchor I: complex-conjugate
-pairs are INCLUDED.
+pairs are INCLUDED. On a repeated eigenvalue the per-mode value is not a
+property of the operator; a cluster that is semisimple at the arithmetic's
+resolution reports the invariant ``||P_C||_2^2`` of its spectral projector for
+every member instead (finding 2026-12-03, :func:`cluster_resolved_petermann`).
 
     SAFE caveat (LIOU-NG-003 / NR-004): a large Petermann factor (eigenvector
     condition number) is a *necessary but not sufficient* indicator of
@@ -60,6 +63,7 @@ import scipy.linalg as sla
 from .._consts import EPS_DIV
 from .._types import KreissGridEstimate, NonNormalityResult
 from ..numerics.linalg import certified_eig, certified_eigvals, require_finite_square_2d
+from ..numerics.projectors import cluster_projectors, round_off_clusters
 from ..numerics.resolvent import resolvent_norm_evaluator
 from ..numerics.scale import rate_scale
 
@@ -263,6 +267,107 @@ def kreiss_grid_lower_bound(
     )
 
 
+#: The largest projector norm whose square is still a finite double.
+_LARGEST_SQUARABLE_NORM = float(np.sqrt(np.finfo(float).max))
+
+
+def cluster_resolved_petermann(
+    L_super: np.ndarray,
+    eigenvalues: np.ndarray,
+    left_vectors: np.ndarray,
+    right_vectors: np.ndarray,
+    keep: np.ndarray,
+) -> np.ndarray:
+    """Petermann factor of every mode, aligned with ``eigenvalues`` (D9, D24).
+
+    The per-mode value ``K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2`` is ``inf``
+    when the overlap underflows the canonical ``EPS_DIV`` floor. Among the modes
+    flagged in ``keep`` (the non-zero modes), each group of eigenvalues the
+    arithmetic does not separate (:func:`~liouscope.numerics.projectors.round_off_clusters`)
+    is then examined as a whole:
+
+    * **semisimple at the arithmetic's resolution** -- every member reports
+      ``||P_C||_2^2``, the squared norm of the cluster's spectral projector.
+      Here the per-mode value depended on the arbitrary, non-biorthogonal
+      eigenvector bases ``?geev`` returns for a repeated eigenvalue (finding
+      2026-12-03, see :mod:`liouscope.numerics.projectors`). ``||P_C||_2^2`` is
+      basis invariant, reduces to ``K_j`` for a simple eigenvalue, and is exactly
+      1 for every cluster of a normal operator.
+    * **defective, not certified, or not located in the Schur form** -- the
+      per-mode values are kept. At an exceptional point the true per-mode
+      factor diverges, and the large computed values carry that divergence
+      (V5). A finite projector norm would hide it. A cluster whose block is not
+      within unamplified round-off of ``mu I`` is treated the same way, even
+      when rounding amplified by an ill-separated projector could explain the
+      gap: an inconclusive test is no evidence of semisimplicity (see
+      :class:`~liouscope.numerics.projectors.ClusterProjector`). So does a
+      semisimple cluster whose ``||P_C||_2^2`` is not a finite double.
+
+    Modes outside every cluster are untouched, so a spectrum without repeated
+    eigenvalues gives exactly the per-mode values. One extra complex Schur form
+    is computed, and only when a cluster exists.
+    """
+    factors, _clusters = resolve_mode_clusters(
+        L_super, eigenvalues, left_vectors, right_vectors, keep
+    )
+    return factors
+
+
+def resolve_mode_clusters(
+    L_super: np.ndarray,
+    eigenvalues: np.ndarray,
+    left_vectors: np.ndarray,
+    right_vectors: np.ndarray,
+    keep: np.ndarray,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, float]]]:
+    """Cluster-resolved Petermann factors and every cluster's projector norm.
+
+    Returns ``(factors, clusters)``. ``factors`` is exactly what
+    :func:`cluster_resolved_petermann` returns. ``clusters`` lists each group of
+    ``keep`` that the arithmetic does not separate as ``(members, norm)``, with
+    ``norm = ||P_C||_2`` when the cluster is semisimple at the arithmetic's
+    resolution and ``inf`` otherwise. A reader can therefore tell a measured
+    projector from the per-mode values ``factors`` keeps for a defective or
+    uncertified cluster, which describe no projector. The norm is reported even
+    when its square is past the double range, where ``factors`` keeps the
+    per-mode values: a bound on ``||e^{tL}||`` needs the norm, not its square
+    (D24's numerical mixing-time upper bound).
+    """
+    eigvals = np.asarray(eigenvalues).ravel()
+    K_list: list[float] = []
+    for j in range(eigvals.size):
+        r = right_vectors[:, j]
+        l = left_vectors[:, j]
+        denom = abs(np.vdot(l, r)) ** 2
+        if denom <= EPS_DIV:
+            K = np.inf
+        else:
+            K = float((np.linalg.norm(r) ** 2 * np.linalg.norm(l) ** 2) / denom)
+        K_list.append(K)
+    K_arr = np.asarray(K_list, dtype=float)
+    clusters: list[tuple[np.ndarray, float]] = []
+    groups = round_off_clusters(eigvals, np.flatnonzero(np.asarray(keep, dtype=bool)))
+    if groups:
+        measured = cluster_projectors(
+            L_super, reference_eigenvalues=eigvals, clusters=groups
+        )
+        for members, projector in zip(groups, measured, strict=True):
+            certified = projector is not None and projector.semisimple
+            clusters.append(
+                (members, projector.norm if projector is not None and certified else np.inf)
+            )
+            # A square past the double range is no measurement. ``** 2`` on a
+            # Python float raises OverflowError there (review of PR #199), and
+            # ``inf`` would read as a value. Such a cluster keeps its per-mode values.
+            if (
+                projector is not None
+                and certified
+                and projector.norm <= _LARGEST_SQUARABLE_NORM
+            ):
+                K_arr[members] = projector.norm**2
+    return K_arr, clusters
+
+
 def petermann_factors(
     L_super: np.ndarray,
     *,
@@ -278,6 +383,16 @@ def petermann_factors(
     eigenmode ``j``; it does NOT equal the realised transient amplification of
     the propagator. Use D10 (Kreiss) / D15 (numerical abscissa) / D13
     (pseudospectrum) to bound ``sup_t ||e^{tL}||``. See the module docstring.
+
+    Repeated eigenvalues (finding 2026-12-03). The per-mode formula is a
+    property of the operator only for a simple eigenvalue. Every member of a
+    cluster that is semisimple at the arithmetic's resolution reports the
+    cluster's invariant ``||P_C||_2^2`` instead, while defective clusters
+    (exceptional points), and clusters the arithmetic cannot certify as
+    semisimple, keep their per-mode values; see
+    :func:`cluster_resolved_petermann`. Measured before the change on ``n``
+    independent depolarizing qubits, an exactly normal generator: ``K_max =
+    2.48 / 1249 / 204.5`` for ``n = 2 / 3 / 4``; every factor is now 1.
 
     The eigendecomposition is CERTIFIED (round-14 review; issue #112). This
     function previously recomputed its own raw ``zgeev`` decomposition, so on
@@ -310,18 +425,6 @@ def petermann_factors(
     vl, vr = decomp.left_vectors, decomp.right_vectors
     if vl is None:  # pragma: no cover - certified_eig always sets left vectors
         raise RuntimeError("certified_eig did not return left eigenvectors")
-    # Normalise eigenvectors
-    K_list: list[float] = []
-    for j in range(eigvals.size):
-        r = vr[:, j]
-        l = vl[:, j]
-        denom = abs(np.vdot(l, r)) ** 2
-        if denom <= EPS_DIV:
-            K = np.inf
-        else:
-            K = float((np.linalg.norm(r) ** 2 * np.linalg.norm(l) ** 2) / denom)
-        K_list.append(K)
-    K_arr = np.asarray(K_list)
     # Drop zero eigenvalue but KEEP complex pairs. Scale-relative zero-mode
     # separation (issue #108): with an absolute floor, a rescaled generator
     # either dropped every mode (empty K array) or retained the round-off zero
@@ -337,6 +440,9 @@ def petermann_factors(
     mask = np.abs(eigvals) > certificate.zero_set_tolerance(
         eigvals, atol=atol, name="eigenvalues of L_super"
     )
+    # Repeated eigenvalues are resolved among the KEPT modes only: a degenerate
+    # stationary manifold is dropped above, never merged into a decaying cluster.
+    K_arr = cluster_resolved_petermann(L_super, eigvals, vl, vr, mask)
     eigvals_filt = eigvals[mask]
     K_filt = K_arr[mask]
     order = np.argsort(-np.real(eigvals_filt))
