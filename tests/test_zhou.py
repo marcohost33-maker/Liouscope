@@ -579,8 +579,9 @@ def test_mixing_time_predictor_can_exceed_the_numerical_bound():
 # --------------------------------------------------------------------------
 # Owner decision 2026-12-04 (#200): field names.
 #   mixing_time_upper           -> mixing_time_predictor (deprecated alias kept)
-#   mixing_time_upper_certified -> mixing_time_upper_numerical ("certified" is
-#                                  reserved for interval enclosures)
+#   mixing_time_upper_certified -> mixing_time_upper_numerical ("certified" in
+#                                  D24 bound field names is kept for interval
+#                                  enclosures)
 # --------------------------------------------------------------------------
 
 

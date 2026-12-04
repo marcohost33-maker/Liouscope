@@ -98,8 +98,9 @@ projector norms come from LAPACK, and only the first-order eigenvalue error is
 allowed for, so a cluster that passes the semisimplicity check can still lie
 close to an exceptional point. The field is therefore called *numerical*: a
 proven bound, computed in floating point without an enclosure, its premise
-checked at the arithmetic's resolution, ``inf`` when that check fails. The word
-"certified" is reserved for interval-arithmetic enclosures, which this is not.
+checked at the arithmetic's resolution, ``inf`` when that check fails. Among
+D24's bound field names, "certified" is kept for interval-arithmetic
+enclosures, which this is not.
 
 Zhou's per-mode ``C_j`` below could replace ``sqrt(d) ||P_C||_2`` for a simple
 eigenvalue and tighten the bound by up to ``ln(d)/gap``. It is not used here.

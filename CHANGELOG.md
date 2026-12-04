@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+- **D24: Zhou's Eq. (16) is cited as the paper states it (follow-up to #201).**
+  The `liouscope._zhou` module docstring quoted it as `t_mix(eps) <= ...`.
+  arXiv:2601.06256v3 writes `\lesssim` and calls it "a conservative sufficient
+  upper bound on the mixing time ... up to constants of order unity", with the
+  accuracy in the trace distance `||.||_1 / 2` (paper Eq. 2) and for a
+  diagonalisable generator; Jordan blocks add polynomial factors in `t`
+  (paper footnote 2). The docstring now says so and states `eta = eps / 2` in
+  the module's trace-norm convention. No value or code path changes.
+- **"Certified" is reserved only among D24's bound field names.** `_types.py`,
+  the `_zhou` docstring, the how-to and the #201 entry below said the package
+  reserves "certified" for interval enclosures, yet `certified_eig`,
+  `certified_nonzero_modes` and the zero-mode certificate use the word for
+  floating-point certificates. The sentence now covers only D24's bound field
+  names, which is where the rename `mixing_time_upper_certified ->
+  mixing_time_upper_numerical` applied it.
+
 ### Fixed
 - **D24: each mixing time now states what it guarantees, and a proven upper
   bound joins the proven lower one (finding 2026-12-04).**
@@ -53,7 +70,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
       unconverged record. The field defaults to `inf`. It is called
       *numerical*, not *certified* (owner decision 2026-12-04): the bound is
       proven, but evaluated in floating point without an interval enclosure,
-      and the package reserves "certified" for enclosures.
+      and among D24's bound field names "certified" is kept for enclosures.
     - New helper `liouscope.diagnostics.nonnormality.resolve_mode_clusters`
       returns D9's factors together with each cluster's projector norm (`inf`
       where uncertified). `cluster_resolved_petermann` returns the same
