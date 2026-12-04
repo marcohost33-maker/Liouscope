@@ -211,7 +211,7 @@ def test_band_follows_the_rounding_of_the_rescaled_curve_under_a_power_of_ten(
     assert compared >= 2, b1
 
 
-@pytest.mark.parametrize("side", ["winner", "challenger"])
+@pytest.mark.parametrize("side", ["winner", "challenger", "polished"])
 @pytest.mark.parametrize("offset", [-0.5, 0.5])
 def test_each_side_of_the_band_counts_in_the_comparison(
     side: str, offset: float, monkeypatch: pytest.MonkeyPatch
@@ -233,10 +233,13 @@ def test_each_side_of_the_band_counts_in_the_comparison(
     calls: list[int] = []
     winner_band = (0.0, width) if side == "winner" else (0.0, 0.0)
     challenger_band = (width, 0.0) if side == "challenger" else (0.0, 0.0)
+    polished_band = (0.0, 0.0) if side == "winner" else (width, 0.0)
 
     def band(*_args: object) -> tuple[float, float]:
+        # Call order of ``_rank_candidates``: the winner, the challenger's
+        # plain band, then (only if that excludes it) its polished band.
         calls.append(1)
-        return winner_band if len(calls) == 1 else challenger_band
+        return (winner_band, challenger_band, polished_band)[min(len(calls), 3) - 1]
 
     monkeypatch.setattr(rx, "_loglik_rounding_band", band)
     monkeypatch.setattr(rx, "_attainable_residual_norm", lambda *_a: 1.0)
