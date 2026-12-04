@@ -219,8 +219,10 @@ def test_each_side_of_the_band_counts_in_the_comparison(
     """The exclusion rule is ``aicc_j - 2 up_j > aicc_w + 2 down_w``. With
     the bands held at known values, a challenger ``0.5`` inside the widened
     gap stays tied and ``0.5`` outside it is excluded -- whichever side
-    carries the width. (Discrimination run of this PR: dropping the
-    winner's ``down`` survived every earlier test.)"""
+    carries the width. ``polished``: the challenger's plain band is zero and
+    only its continued (polished) band is wide, so the polish branch decides.
+    (Discrimination runs of this PR: dropping the winner's ``down``, or the
+    challenger's ``up`` in the polish branch, survived every earlier test.)"""
     fits = _fits(_floor_curve())
     for name in ("M0", "M1"):
         fr = fits[name]
