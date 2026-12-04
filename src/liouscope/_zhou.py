@@ -107,12 +107,20 @@ eigenvalue and tighten the bound by up to ``ln(d)/gap``. It is not used here.
 Relation to Zhou's Eq. (16)
 ---------------------------
 
-Zhou's central upper bound (paper Eq. 16) is
+Zhou's central estimate (paper Eq. 16) reads
 
-    t_mix(eps) <= max_{j: lambda_j > 0} (1 / lambda_j)
-                  * log( N_mode * C_j / eps ),
+    t_mix(eta) <~ max_{j: lambda_j > 0} (1 / lambda_j)
+                  * log( N_mode * C_j / eta ),
 
-where ``lambda_j`` is the decay rate of the j-th decaying Liouvillian
+which the paper calls "a conservative sufficient upper bound on the mixing
+time ... up to constants of order unity": an estimate (``<~``, LaTeX
+``lesssim`` in the paper), not a sharp inequality ``<=``. Its accuracy
+``eta`` is in the trace distance ``||.||_1 / 2`` (paper Eq. 2), i.e.
+``eta = eps / 2`` in this module's trace-norm convention, and it assumes a
+diagonalisable generator; with Jordan blocks the right-hand side acquires
+polynomial factors in ``t`` (paper footnote 2).
+
+Here ``lambda_j`` is the decay rate of the j-th decaying Liouvillian
 eigenmode, ``N_mode`` the number of nonzero eigenmodes (<= N^2 - 1), and
 ``C_j`` the per-mode *trace-norm factor* (paper Eqs. 10-12)
 
