@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -597,9 +598,14 @@ def test_deprecated_alias_returns_the_predictor_and_warns(case):
     if case == "predictor-above-lower":
         assert res.mixing_time_predictor > res.mixing_time_lower + 0.1
         assert res.mixing_time_predictor > res.mixing_time_upper_numerical + 0.1
-    with pytest.warns(DeprecationWarning, match="mixing_time_predictor") as record:
-        old = res.mixing_time_upper
-    assert len(record) == 1
+    # Record instead of ``pytest.warns`` so that a missing alias, a missing
+    # warning and a wrong category each fail an assertion here, not a crash.
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        old = getattr(res, "mixing_time_upper", None)
+    assert old is not None, "deprecated alias mixing_time_upper is missing"
+    assert [w.category for w in record] == [DeprecationWarning]
+    assert "mixing_time_predictor" in str(record[0].message)
     assert type(old) is float
     assert old.hex() == res.mixing_time_predictor.hex()
     # stacklevel=2: the warning names the caller's line, not the property.
@@ -628,6 +634,19 @@ def test_field_names_follow_the_owner_decision():
     assert res.mixing_time_predictor == _zhou.compute_zhou_predictor(
         _dephasing_qubits(1), epsilon=_EPS
     ).mixing_time_predictor
-    # The rescaling helper reads the new field and does not warn (the suite
-    # turns every warning into an error).
-    assert _zhou.mixing_time_upper_bound(res) == res.mixing_time_predictor
+
+
+@pytest.mark.parametrize("eps", [None, 1.0e-6])
+def test_rescale_helper_reads_the_new_field_without_warning(eps):
+    """``mixing_time_upper_bound`` must not route through the deprecated alias."""
+    L = _random_gksl(3, 4)
+    res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        value = _zhou.mixing_time_upper_bound(res, eps=eps)
+    assert [w.category for w in record] == []
+    if eps is None:
+        assert value.hex() == res.mixing_time_predictor.hex()
+    else:  # independent path: a fresh computation at the new accuracy
+        fresh = _zhou.compute_zhou_predictor(L, epsilon=eps)
+        assert value == pytest.approx(fresh.mixing_time_predictor, rel=1e-9)
