@@ -289,6 +289,21 @@ abstract: >-
 # NOT be described as making the resolvent layer exact near singularity: the floor
 # is normwise, so a non-diagonal operator with dynamic range beyond 1/(n eps) is
 # refused rather than resolved. MANIFEST_SCHEMA is unchanged.
+# Also pending for the next cut (finding 2026-12-03), a METHODOLOGY correction of
+# D9 and of the D24 prefactor. On a repeated eigenvalue the per-mode Petermann
+# factor read LAPACK's arbitrary, non-biorthogonal eigenspace bases (measured:
+# petermann_max 1249 for three independent depolarizing qubits, an exactly
+# normal generator). Every member of an eigenvalue cluster that the arithmetic
+# does not separate, and that is semisimple at its resolution, now reports the
+# squared 2-norm of the cluster's spectral projector ||P_C||_2^2 (reordered
+# Schur form + Sylvester equation, as for the zero mode in issue #168). That
+# value is basis invariant and exactly 1 for normal operators. This CHANGES
+# NUMERICAL RESULTS for generators with repeated eigenvalues (identical or
+# symmetric subsystems, U(1)-symmetric models); simple spectra are
+# bit-identical, and defective clusters (exceptional points) keep their
+# diverging per-mode values. It must NOT be described as making D9 basis
+# invariant for clusters the round-off band does not detect, or for defective
+# clusters. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad
