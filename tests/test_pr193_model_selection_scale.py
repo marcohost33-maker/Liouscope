@@ -211,6 +211,42 @@ def test_band_follows_the_rounding_of_the_rescaled_curve_under_a_power_of_ten(
     assert compared >= 2, b1
 
 
+@pytest.mark.parametrize("side", ["winner", "challenger"])
+@pytest.mark.parametrize("offset", [-0.5, 0.5])
+def test_each_side_of_the_band_counts_in_the_comparison(
+    side: str, offset: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exclusion rule is ``aicc_j - 2 up_j > aicc_w + 2 down_w``. With
+    the bands held at known values, a challenger ``0.5`` inside the widened
+    gap stays tied and ``0.5`` outside it is excluded -- whichever side
+    carries the width. (Discrimination run of this PR: dropping the
+    winner's ``down`` survived every earlier test.)"""
+    fits = _fits(_floor_curve())
+    for name in ("M0", "M1"):
+        fr = fits[name]
+        assert fr.success and fr.identifiable and math.isfinite(float(fr.residual_ar1_rho))
+    width = 10.0
+    two = {
+        "M0": dataclasses.replace(fits["M0"], aicc=2.0 * width + offset),
+        "M1": dataclasses.replace(fits["M1"], aicc=0.0),
+    }
+    calls: list[int] = []
+    winner_band = (0.0, width) if side == "winner" else (0.0, 0.0)
+    challenger_band = (width, 0.0) if side == "challenger" else (0.0, 0.0)
+
+    def band(*_args: object) -> tuple[float, float]:
+        calls.append(1)
+        return winner_band if len(calls) == 1 else challenger_band
+
+    monkeypatch.setattr(rx, "_loglik_rounding_band", band)
+    monkeypatch.setattr(rx, "_attainable_residual_norm", lambda *_a: 1.0)
+    winner, tied = rx._rank_candidates(two, _T, _floor_curve(), 20.0 * U)
+    if offset < 0.0:
+        assert (winner, tied) == ("M0", ("M0", "M1")), (winner, tied)
+    else:
+        assert (winner, tied) == ("M1", ("M1",)), (winner, tied)
+
+
 # --------------------------------------------------------------------------
 # The continuation and its parameter table
 # --------------------------------------------------------------------------
