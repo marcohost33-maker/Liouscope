@@ -91,7 +91,8 @@ numerical upper bound refers to the per-state limit only.
   so it is not an interval-arithmetic enclosure. That is why the field is
   called *numerical*: a proven bound, evaluated in floating point without an
   enclosure, with its premise checked at the arithmetic's resolution and `inf`
-  when the check fails. "Certified" is reserved for interval enclosures.
+  when the check fails. Among D24's bound field names, "certified" is kept
+  for interval enclosures.
 - **Predictor.** It is in the family of Zhou's Eq. (16), but without the
   $N_{\text{mode}}$ prefactor and with one global gap and $K_{\max}$. It can be
   too early: two independent dephasing qubits (a normal generator,

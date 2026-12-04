@@ -499,8 +499,8 @@ class ZhouPredictorResult:
       keeps records built before the field existed claim-free. The inequality
       is proven; the value is evaluated in floating point with a first-order
       allowance for eigenvalue error and is not enclosed by interval
-      arithmetic. Hence "numerical": the package reserves "certified" for
-      interval enclosures.
+      arithmetic. Hence "numerical": among D24's bound field names,
+      "certified" is kept for interval enclosures.
     """
 
     mixing_time_lower: float
