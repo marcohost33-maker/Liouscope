@@ -57,8 +57,11 @@ The following identifiers must remain synchronized or be explicitly version-bump
   present its predictor as a bound. The documented status is
   `reference-verified-predictor-not-a-bound` (finding 2026-12-04, superseding
   `reference-verified-bound-coarser`): in the trace norm, `mixing_time_lower`
-  and `mixing_time_upper_certified` are proven bounds and `mixing_time_upper`
-  is the Zhou-type predictor.
+  and `mixing_time_upper_numerical` are proven bounds and
+  `mixing_time_predictor` (formerly `mixing_time_upper`, kept as a deprecated
+  alias) is the Zhou-type predictor. `_numerical` marks a proven bound
+  evaluated in floating point; "certified" is reserved for interval
+  enclosures.
 - A public/citable v0.5.0 still depends on the archive/provenance gates in
   `docs/RELEASE_AUDIT_v0.5.0.md`: PyPI Trusted Publisher activation, direct
   Zenodo DOI verification/backfill, SWHID/public-source status, and evidence-lock

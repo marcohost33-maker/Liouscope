@@ -331,7 +331,7 @@ def resolve_mode_clusters(
     uncertified cluster, which describe no projector. The norm is reported even
     when its square is past the double range, where ``factors`` keeps the
     per-mode values: a bound on ``||e^{tL}||`` needs the norm, not its square
-    (D24's certified mixing-time bound).
+    (D24's numerical mixing-time upper bound).
     """
     eigvals = np.asarray(eigenvalues).ravel()
     K_list: list[float] = []

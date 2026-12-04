@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
+from pathlib import Path
+
 import numpy as np
 import pytest
 import scipy.linalg as sla
 
 from liouscope import _zhou, build_liouvillian
+from liouscope._types import ZhouPredictorResult
 
 
 def test_zhou_claim_status_is_reference_verified_predictor_not_a_bound():
@@ -14,10 +18,10 @@ def test_zhou_claim_status_is_reference_verified_predictor_not_a_bound():
 
     The D24 Zhou predictor cites arXiv:2601.06256, which was independently
     verified to exist (Yi-Neng Zhou, "Universal Predictors for Mixing Time
-    more than Liouvillian Gap", v3 2026-05-20). ``mixing_time_upper`` is in
-    the same family as Zhou's Eq.(16) but omits its ``N_mode`` factor, so it
-    is a predictor and bounds nothing
-    (``test_mixing_time_upper_is_not_an_upper_bound``). The superseded status
+    more than Liouvillian Gap", v3 2026-05-20). ``mixing_time_predictor`` is
+    in the same family as Zhou's Eq.(16) but omits its ``N_mode`` factor, so
+    it is a predictor and bounds nothing
+    (``test_mixing_time_predictor_is_not_an_upper_bound``). The superseded status
     ``reference-verified-bound-coarser`` called it a coarser upper bound; the
     module must advertise the corrected status so downstream tooling never
     presents the predictor as a bound.
@@ -32,14 +36,14 @@ def test_zhou_returns_bounds(pauli):
     L = build_liouvillian(0.5 * pauli["X"], [pauli["Z"]], [0.3])
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
     assert res.converged
-    assert res.mixing_time_upper >= res.mixing_time_lower > 0
+    assert res.mixing_time_predictor >= res.mixing_time_lower > 0
 
 
 def test_zhou_handles_zero_gap():
     L = np.zeros((4, 4), dtype=complex)
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
     assert not res.converged
-    assert np.isinf(res.mixing_time_lower) or np.isinf(res.mixing_time_upper)
+    assert np.isinf(res.mixing_time_lower) or np.isinf(res.mixing_time_predictor)
 
 
 def test_zhou_handles_supplied_gap(pauli):
@@ -68,9 +72,9 @@ def test_zhou_rescale_matches_recompute():
     new_eps = 1e-6
     rescaled = _zhou.mixing_time_upper_bound(res, eps=new_eps)
     fresh = _zhou.compute_zhou_predictor(L, epsilon=new_eps)
-    assert abs(rescaled - fresh.mixing_time_upper) < 1e-9
+    assert abs(rescaled - fresh.mixing_time_predictor) < 1e-9
     # Tighter epsilon means longer mixing time.
-    assert rescaled > res.mixing_time_upper
+    assert rescaled > res.mixing_time_predictor
 
 
 def test_zhou_rescale_identity():
@@ -78,8 +82,8 @@ def test_zhou_rescale_identity():
     sz = np.array([[1, 0], [0, -1]], dtype=complex)
     L = build_liouvillian(0.5 * sx, [sz], [0.3])
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
-    assert _zhou.mixing_time_upper_bound(res) == res.mixing_time_upper
-    assert _zhou.mixing_time_upper_bound(res, eps=res.epsilon) == res.mixing_time_upper
+    assert _zhou.mixing_time_upper_bound(res) == res.mixing_time_predictor
+    assert _zhou.mixing_time_upper_bound(res, eps=res.epsilon) == res.mixing_time_predictor
 
 
 def test_zhou_rescale_rejects_unconverged():
@@ -114,7 +118,7 @@ def test_anchor_zhou_pure_dephasing_closed_form():
     # K = 1 -> sqrt(K) = 1 -> both bounds equal log(1/eps)/gap.
     expected = float(np.log(1.0 / eps) / 1.0)
     np.testing.assert_allclose(res.mixing_time_lower, expected, atol=1e-9)
-    np.testing.assert_allclose(res.mixing_time_upper, expected, atol=1e-9)
+    np.testing.assert_allclose(res.mixing_time_predictor, expected, atol=1e-9)
 
 
 def test_zhou_defective_mode_does_not_poison_kmax():
@@ -125,7 +129,7 @@ def test_zhou_defective_mode_does_not_poison_kmax():
     defective. A 2x2 Jordan-like generator has a vanishing left/right overlap;
     the predictor must still return a finite, converged value. Skipping the
     defective pair is admissible for the predictor only (finding 2026-12-04):
-    the certified upper bound makes no claim on the same operator.
+    the numerical upper bound makes no claim on the same operator.
     """
     # Jordan block embedded so it has a real spectral gap and a defective pair.
     L = np.array(
@@ -139,9 +143,9 @@ def test_zhou_defective_mode_does_not_poison_kmax():
     )
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
     assert res.converged
-    assert np.isfinite(res.mixing_time_upper)
+    assert np.isfinite(res.mixing_time_predictor)
     assert np.isfinite(res.petermann_factor)
-    assert res.mixing_time_upper_certified == np.inf
+    assert res.mixing_time_upper_numerical == np.inf
 
 
 # --------------------------------------------------------------------------
@@ -198,7 +202,7 @@ def test_zhou_unresolved_spectrum_returns_unconverged():
     result = _zhou.compute_zhou_predictor(lsup, epsilon=0.05)
     assert result.converged is False
     assert np.isinf(result.mixing_time_lower)
-    assert np.isinf(result.mixing_time_upper)
+    assert np.isinf(result.mixing_time_predictor)
     assert np.isnan(result.gap)
     assert np.isnan(result.petermann_factor)
 
@@ -419,7 +423,7 @@ def test_mixing_time_lower_bounds_the_trace_norm_mixing_time(case):
 
 
 @pytest.mark.parametrize("n", [2, 3])
-def test_mixing_time_upper_is_not_an_upper_bound(n):
+def test_mixing_time_predictor_is_not_an_upper_bound(n):
     """Finding 2026-12-04: the predictor lies below the true mixing time.
 
     ``n`` independent dephasing qubits form a normal generator: gap 1 and
@@ -427,14 +431,14 @@ def test_mixing_time_upper_is_not_an_upper_bound(n):
     bound itself. The product state ``|+>^n`` is still too far from the steady
     state then: ``||X||_1 = x + x^2/2`` for ``n = 2`` and ``1.5 x + O(x^2)``
     for ``n = 3`` at ``x = e^{-t} = eps``. The missing factor is Zhou's
-    ``N_mode``. The certified bound holds for the same state.
+    ``N_mode``. The numerical upper bound holds for the same state.
     """
     L = _dephasing_qubits(n)
     d = 2**n
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
     assert res.petermann_factor == pytest.approx(1.0, rel=_TOL)
     assert res.gap == pytest.approx(1.0, rel=_TOL)
-    assert res.mixing_time_upper == pytest.approx(res.mixing_time_lower, rel=_TOL)
+    assert res.mixing_time_predictor == pytest.approx(res.mixing_time_lower, rel=_TOL)
 
     plus = np.full(2, 1.0 / np.sqrt(2.0), dtype=complex)
     psi = _kron_all([plus[:, None]] * n).ravel()
@@ -445,14 +449,14 @@ def test_mixing_time_upper_is_not_an_upper_bound(n):
         return _trace_norm(_unvec(sla.expm(t * L) @ _vec(rho0), d) - rho_inf)
 
     expected = {2: _EPS + _EPS**2 / 2, 3: 1.5 * _EPS - 0.5 * _EPS**3}[n]
-    assert distance(res.mixing_time_upper) == pytest.approx(expected, rel=1e-9)
-    assert distance(res.mixing_time_upper) > _EPS * (1.0 + 1e-4)
-    assert distance(res.mixing_time_upper_certified) <= _EPS
+    assert distance(res.mixing_time_predictor) == pytest.approx(expected, rel=1e-9)
+    assert distance(res.mixing_time_predictor) > _EPS * (1.0 + 1e-4)
+    assert distance(res.mixing_time_upper_numerical) <= _EPS
 
 
 @pytest.mark.parametrize("case", sorted(_WINDOW_CASES))
-def test_certified_upper_bounds_the_propagator(case):
-    """``sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps`` at ``mixing_time_upper_certified``.
+def test_numerical_upper_bounds_the_propagator(case):
+    """``sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps`` at ``mixing_time_upper_numerical``.
 
     ``sqrt(d)`` times the largest singular value bounds ``||X(t)||_1`` for
     every initial state (``||rho_0||_2 <= 1``), so the check proves the bound
@@ -462,7 +466,7 @@ def test_certified_upper_bounds_the_propagator(case):
     L = _WINDOW_CASES[case]()
     d = int(round(np.sqrt(L.shape[0])))
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
-    t = res.mixing_time_upper_certified
+    t = res.mixing_time_upper_numerical
     assert np.isfinite(t)
     assert res.mixing_time_lower <= t
     propagator = sla.expm(t * L) @ (np.eye(L.shape[0]) - _stationary_projector(L))
@@ -470,7 +474,7 @@ def test_certified_upper_bounds_the_propagator(case):
 
 
 @pytest.mark.parametrize("case", ["dephasing-1", "depolarizing-1"])
-def test_certified_upper_closed_form_anchor(case):
+def test_numerical_upper_closed_form_anchor(case):
     """One qubit, normal generator, one decaying cluster: ``ln(sqrt(2)/eps)``.
 
     The cluster's projector is orthogonal (norm 1), so the bound is
@@ -481,12 +485,12 @@ def test_certified_upper_closed_form_anchor(case):
     """
     L = _dephasing_qubits(1) if case == "dephasing-1" else _depolarizing_qubits(1)
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
-    assert res.mixing_time_upper_certified == pytest.approx(
+    assert res.mixing_time_upper_numerical == pytest.approx(
         np.log(np.sqrt(2.0) / _EPS), rel=_TOL
     )
 
 
-def test_certified_upper_makes_no_claim_without_a_certificate(pauli):
+def test_numerical_upper_makes_no_claim_without_its_premise(pauli):
     """``inf`` wherever the arithmetic cannot back an upper bound."""
     # Defective decaying cluster: the predictor stays finite (see
     # ``test_zhou_defective_mode_does_not_poison_kmax``), the bound does not.
@@ -494,26 +498,26 @@ def test_certified_upper_makes_no_claim_without_a_certificate(pauli):
         [[0, 0, 0, 0], [0, -1, 1, 0], [0, 0, -1, 0], [0, 0, 0, -2]], dtype=complex
     )
     res = _zhou.compute_zhou_predictor(jordan, epsilon=_EPS)
-    assert res.converged and np.isfinite(res.mixing_time_upper)
-    assert res.mixing_time_upper_certified == np.inf
+    assert res.converged and np.isfinite(res.mixing_time_predictor)
+    assert res.mixing_time_upper_numerical == np.inf
 
     # A caller-supplied factor means no eigenvectors were read.
     L = build_liouvillian(0.5 * pauli["X"], [pauli["Z"]], [0.3])
     supplied = _zhou.compute_zhou_predictor(L, epsilon=_EPS, petermann_factor=1.0)
-    assert supplied.converged and supplied.mixing_time_upper_certified == np.inf
+    assert supplied.converged and supplied.mixing_time_upper_numerical == np.inf
     # A caller-supplied gap does not enter the bound: it reads the operator.
     own = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
     with_gap = _zhou.compute_zhou_predictor(L, epsilon=_EPS, gap=123.0)
-    assert with_gap.mixing_time_upper_certified == own.mixing_time_upper_certified
-    assert np.isfinite(own.mixing_time_upper_certified)
+    assert with_gap.mixing_time_upper_numerical == own.mixing_time_upper_numerical
+    assert np.isfinite(own.mixing_time_upper_numerical)
 
     # Unconverged records carry no claim either.
     zero = _zhou.compute_zhou_predictor(np.zeros((4, 4), dtype=complex), epsilon=_EPS)
-    assert not zero.converged and zero.mixing_time_upper_certified == np.inf
+    assert not zero.converged and zero.mixing_time_upper_numerical == np.inf
 
     # Not d^2 x d^2: there is no d for ||X||_1 <= sqrt(d) ||X||_2.
     odd = _zhou.compute_zhou_predictor(np.diag([0.0, -1.0, -2.0]).astype(complex))
-    assert odd.converged and odd.mixing_time_upper_certified == np.inf
+    assert odd.converged and odd.mixing_time_upper_numerical == np.inf
 
     # Eigenvalue uncertainty past the gap: ||L||_F = 1e16 and sqrt(K) ~ 3e15
     # leave rates that a backward error of 1e3 eps ||L||_F can move by ~1e19.
@@ -521,7 +525,7 @@ def test_certified_upper_makes_no_claim_without_a_certificate(pauli):
     stiff[0, 3] = 1.0e16
     res = _zhou.compute_zhou_predictor(stiff, epsilon=0.05)
     assert res.converged and res.gap == pytest.approx(1.0, rel=1e-9)
-    assert res.mixing_time_upper_certified == np.inf
+    assert res.mixing_time_upper_numerical == np.inf
 
 
 def test_resolve_mode_clusters_reports_projector_norms():
@@ -553,18 +557,77 @@ def test_resolve_mode_clusters_reports_projector_norms():
         np.testing.assert_allclose(norms, expected, rtol=1e-12)
 
 
-def test_mixing_time_upper_can_exceed_the_certified_bound():
+def test_mixing_time_predictor_can_exceed_the_numerical_bound():
     """The predictor is no lower bound either: every state has mixed before it.
 
     Measured on this random qutrit generator: ``K_max = 12.77`` belongs to the
     fastest mode (``Re lambda = -7.10``) while the slowest (``-1.77``) has
     ``K = 2.03``. The predictor charges the large factor at the slowest rate
-    (4.626); the certified bound charges each factor at its own rate (4.422).
+    (4.626); the numerical upper bound charges each factor at its own rate
+    (4.422).
     """
     L = _random_gksl(3, 4)
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
-    assert res.mixing_time_upper > res.mixing_time_upper_certified + 0.1
-    propagator = sla.expm(res.mixing_time_upper_certified * L) @ (
+    assert res.mixing_time_predictor > res.mixing_time_upper_numerical + 0.1
+    propagator = sla.expm(res.mixing_time_upper_numerical * L) @ (
         np.eye(L.shape[0]) - _stationary_projector(L)
     )
     assert np.sqrt(3.0) * np.linalg.norm(propagator, 2) <= _EPS * (1.0 + _TOL)
+
+
+# --------------------------------------------------------------------------
+# Owner decision 2026-12-04 (#200): field names.
+#   mixing_time_upper           -> mixing_time_predictor (deprecated alias kept)
+#   mixing_time_upper_certified -> mixing_time_upper_numerical ("certified" is
+#                                  reserved for interval enclosures)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["predictor-above-lower", "unconverged"])
+def test_deprecated_alias_returns_the_predictor_and_warns(case):
+    """The old name returns the predictor bit for bit and warns at the caller.
+
+    The converged case is the random qutrit, where the predictor (4.626)
+    differs from both the lower bound and the numerical upper bound, so an
+    alias wired to the wrong field cannot pass; the unconverged case pins the
+    ``inf`` sentinel.
+    """
+    L = _random_gksl(3, 4) if case == "predictor-above-lower" else np.zeros((4, 4), complex)
+    res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
+    if case == "predictor-above-lower":
+        assert res.mixing_time_predictor > res.mixing_time_lower + 0.1
+        assert res.mixing_time_predictor > res.mixing_time_upper_numerical + 0.1
+    with pytest.warns(DeprecationWarning, match="mixing_time_predictor") as record:
+        old = res.mixing_time_upper
+    assert len(record) == 1
+    assert type(old) is float
+    assert old.hex() == res.mixing_time_predictor.hex()
+    # stacklevel=2: the warning names the caller's line, not the property.
+    assert Path(record[0].filename).resolve() == Path(__file__).resolve()
+
+
+def test_field_names_follow_the_owner_decision():
+    """New names are the fields; the old names are no fields and no keywords."""
+    names = [f.name for f in dataclasses.fields(ZhouPredictorResult)]
+    assert "mixing_time_predictor" in names
+    assert "mixing_time_upper_numerical" in names
+    assert "mixing_time_upper" not in names
+    assert "mixing_time_upper_certified" not in names
+
+    res = _zhou.compute_zhou_predictor(_dephasing_qubits(1), epsilon=_EPS)
+    assert not hasattr(res, "mixing_time_upper_certified")
+    assert "mixing_time_predictor" in dataclasses.asdict(res)
+    # The alias is read-only: no constructor keyword, no assignment.
+    with pytest.raises(TypeError):
+        dataclasses.replace(res, mixing_time_upper=1.0)
+    # Assignment fails either way; which exception depends on the Python
+    # version (a frozen slots dataclass's generated ``__setattr__`` raises
+    # TypeError for a non-field name on 3.14, measured 2026-12-04).
+    with pytest.raises((AttributeError, TypeError)):
+        res.mixing_time_upper = 1.0  # type: ignore[misc]
+    assert res.mixing_time_predictor == _zhou.compute_zhou_predictor(
+        _dephasing_qubits(1), epsilon=_EPS
+    ).mixing_time_predictor
+    # The rescaling helper reads the new field and does not warn (the suite
+    # turns every warning into an error).
+    assert _zhou.mixing_time_upper_bound(res) == res.mixing_time_predictor

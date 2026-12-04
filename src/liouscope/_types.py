@@ -7,6 +7,7 @@ The top-level :class:`DiagnosticReport` is what `diagnose()` returns.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -486,22 +487,44 @@ class ZhouPredictorResult:
 
     * ``mixing_time_lower`` -- ``ln(1/epsilon)/gap``, a proven lower bound on
       the mixing time of every GKSL generator with this gap.
-    * ``mixing_time_upper`` -- ``ln(sqrt(K)/epsilon)/gap``, the Zhou-type
+    * ``mixing_time_predictor`` -- ``ln(sqrt(K)/epsilon)/gap``, the Zhou-type
       predictor. **Not a bound**: two independent dephasing qubits (a normal
-      generator, ``K = 1``) already mix later.
-    * ``mixing_time_upper_certified`` -- a proven upper bound from D9's
-      spectral-projector norms, ``inf`` where no certificate exists (a decaying
-      cluster that is not certified semisimple, a caller-supplied
-      ``petermann_factor``, an unconverged record). The default keeps records
-      built before the field existed claim-free. The inequality is exact; the
-      value is evaluated in floating point with a first-order allowance for
-      eigenvalue error, not enclosed by interval arithmetic.
+      generator, ``K = 1``) already mix later. Formerly ``mixing_time_upper``;
+      that name remains as a deprecated read-only alias that returns the same
+      value and emits a :class:`DeprecationWarning`.
+    * ``mixing_time_upper_numerical`` -- a proven upper bound from D9's
+      spectral-projector norms, ``inf`` where its premise fails (a decaying
+      cluster that is not semisimple at the arithmetic's resolution, a
+      caller-supplied ``petermann_factor``, an unconverged record). The default
+      keeps records built before the field existed claim-free. The inequality
+      is proven; the value is evaluated in floating point with a first-order
+      allowance for eigenvalue error and is not enclosed by interval
+      arithmetic. Hence "numerical": the package reserves "certified" for
+      interval enclosures.
     """
 
     mixing_time_lower: float
-    mixing_time_upper: float
+    mixing_time_predictor: float
     epsilon: float
     converged: bool
     gap: float = float("nan")
     petermann_factor: float = float("nan")
-    mixing_time_upper_certified: float = float("inf")
+    mixing_time_upper_numerical: float = float("inf")
+
+    @property
+    def mixing_time_upper(self) -> float:
+        """Deprecated alias of :attr:`mixing_time_predictor` (same value).
+
+        The old name read as an upper bound, which the predictor is not
+        (finding 2026-12-04). Reading it warns; it is not a constructor
+        keyword. For a proven upper bound use
+        :attr:`mixing_time_upper_numerical`.
+        """
+        warnings.warn(
+            "ZhouPredictorResult.mixing_time_upper is deprecated: it is a "
+            "predictor, not an upper bound. Use mixing_time_predictor (same "
+            "value), or mixing_time_upper_numerical for a proven upper bound.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.mixing_time_predictor

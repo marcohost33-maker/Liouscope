@@ -56,7 +56,7 @@ def test_unavailable_supplied_diagnostics_cannot_publish_a_converged_d24(
 
     assert result.converged is False
     assert np.isinf(result.mixing_time_lower)
-    assert np.isinf(result.mixing_time_upper)
+    assert np.isinf(result.mixing_time_predictor)
 
     if np.isnan(gap):
         assert np.isnan(result.gap)
@@ -80,7 +80,7 @@ def test_finite_precomputed_values_still_take_the_fast_path() -> None:
     assert result.gap == 1.0
     assert result.petermann_factor == 4.0
     assert result.mixing_time_lower == pytest.approx(np.log(1000.0))
-    assert result.mixing_time_upper == pytest.approx(np.log(2000.0))
+    assert result.mixing_time_predictor == pytest.approx(np.log(2000.0))
 
 
 def test_existing_nonpositive_gap_abstention_is_unchanged() -> None:
@@ -93,6 +93,6 @@ def test_existing_nonpositive_gap_abstention_is_unchanged() -> None:
 
     assert result.converged is False
     assert np.isinf(result.mixing_time_lower)
-    assert np.isinf(result.mixing_time_upper)
+    assert np.isinf(result.mixing_time_predictor)
     assert result.gap == -1.0
     assert result.petermann_factor == 4.0

@@ -83,7 +83,7 @@ collapse them:
 
 The one place a user might want a single number back — "how long until
 mixed?" — is served by the opt-in D24 Zhou predictor, which answers with a
-proven *bracket* $[t_{\text{lower}}, t_{\text{upper}}^{\text{cert}}]$ and a
+proven *bracket* $[t_{\text{lower}}, t_{\text{upper}}^{\text{num}}]$ and a
 Zhou-type predictor whose distance above $t_{\text{lower}}$,
 $\ln\sqrt{K_{\max}}/\Delta$, is itself a non-normality diagnostic (see
 {doc}`../how-to/zhou-mixing-time`).

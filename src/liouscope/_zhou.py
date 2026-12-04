@@ -13,12 +13,13 @@ v3 2026-05-20; quant-ph; Dept. of Theoretical Physics, University of Geneva).
 
    * ``mixing_time_lower = ln(1/eps)/gap`` is a lower bound on the mixing time
      of every GKSL generator with this gap (proof below).
-   * ``mixing_time_upper = ln(sqrt(K_max)/eps)/gap`` is the Zhou-type
+   * ``mixing_time_predictor = ln(sqrt(K_max)/eps)/gap`` is the Zhou-type
      predictor. It is **not a bound in either direction**: a normal generator
      (``K_max = 1``) with two independent decaying subsystems mixes later, and
      when the worst-conditioned mode decays fast the predictor can exceed
-     ``mixing_time_upper_certified``.
-   * ``mixing_time_upper_certified`` is an upper bound wherever every decaying
+     ``mixing_time_upper_numerical``. Its former name ``mixing_time_upper``
+     remains as a deprecated alias (same value, ``DeprecationWarning``).
+   * ``mixing_time_upper_numerical`` is an upper bound wherever every decaying
      eigenvalue cluster is semisimple at the arithmetic's resolution (proof
      below), and ``inf`` -- no claim -- otherwise.
 
@@ -45,7 +46,7 @@ against 6.215 at ``eps = 1e-3``).
 every ``rho_0``: the time to mix towards one fixed ``sigma`` is infinite, and
 ``t_mix`` above is a different quantity, the time every initial state needs to
 reach its own stationary limit. With a unique steady state the two coincide.
-The lower bound holds for both readings. The certified upper bound and the
+The lower bound holds for both readings. The numerical upper bound and the
 pure-dephasing anchor refer to the per-state limit only.
 
 Lower bound (every generator)
@@ -67,7 +68,7 @@ defective slowest modes are covered. One dephasing qubit attains the bound with
 equality
 (``tests/test_zhou.py::test_anchor_zhou_pure_dephasing_closed_form``).
 
-Certified upper bound
+Numerical upper bound
 ---------------------
 
 If every decaying cluster ``C`` (eigenvalues the arithmetic does not separate;
@@ -82,22 +83,23 @@ e^{lambda_C t} P_C[rho_0]`` with the spectral projectors ``P_C``. With
 bound is basis invariant on repeated eigenvalues. A per-mode sum over the
 eigenvectors ``?geev`` returns would not be: inside a repeated eigenvalue those
 bases are not biorthogonal, the per-mode projectors do not add up to ``P_C``,
-and the sum guarantees nothing. ``mixing_time_upper_certified`` is the time at
+and the sum guarantees nothing. ``mixing_time_upper_numerical`` is the time at
 which the right-hand side reaches ``eps``, with each rate relaxed by its
 first-order eigenvalue uncertainty ``ZERO_MODE_EPS_FACTOR * eps_mach * ||L||_F
 * ||P_C||_2`` (the #108 backward-error allowance times the cluster's condition
 number). It is ``inf`` -- no claim -- when a decaying cluster is defective or
-not certified, a factor is not finite, a relaxed rate is not negative,
+not resolved as semisimple, a factor is not finite, a relaxed rate is not negative,
 ``L_super`` is not ``d^2 x d^2``, or the caller supplied ``petermann_factor``
 (no eigenvectors are read then). The rates and norms are the operator's own,
 measured here, never a caller-supplied ``gap``.
 
-The inequality is exact; its evaluation is not an enclosure. Eigenvalues and
+The inequality is proven; its evaluation is not an enclosure. Eigenvalues and
 projector norms come from LAPACK, and only the first-order eigenvalue error is
 allowed for, so a cluster that passes the semisimplicity check can still lie
-close to an exceptional point. "Certified" is meant as in the zero-mode
-certificate: a stated premise, checked at the arithmetic's resolution, with
-``inf`` when it fails. It is not interval arithmetic.
+close to an exceptional point. The field is therefore called *numerical*: a
+proven bound, computed in floating point without an enclosure, its premise
+checked at the arithmetic's resolution, ``inf`` when that check fails. The word
+"certified" is reserved for interval-arithmetic enclosures, which this is not.
 
 Zhou's per-mode ``C_j`` below could replace ``sqrt(d) ||P_C||_2`` for a simple
 eigenvalue and tighten the bound by up to ``ln(d)/gap``. It is not used here.
@@ -119,7 +121,7 @@ eigenmode, ``N_mode`` the number of nonzero eigenmodes (<= N^2 - 1), and
 with ``rho_j`` the right eigen-operator and ``sigma_j`` the dual left
 eigen-operator of the mode, normalised by ``Tr(sigma_i rho_j) = delta_ij``.
 
-How the predictor ``mixing_time_upper`` differs from Eq.(16):
+How the predictor ``mixing_time_predictor`` differs from Eq.(16):
 
 * **Norm.** We use the Petermann factor ``K_j = ||r_j||_2^2 ||l_j||_2^2 /
   |<l_j, r_j>|^2`` (Schatten-2 / Euclidean on the vectorised eigenvectors),
@@ -173,10 +175,10 @@ from .numerics.scale import rate_scale
 
 # S6 re-audit 2026-06-04: the cited reference is independently verified to
 # exist (arXiv PDF v3). Finding 2026-12-04: the predictor
-# ``mixing_time_upper`` -- Zhou's family, but a different Schatten norm, a
+# ``mixing_time_predictor`` -- Zhou's family, but a different Schatten norm, a
 # global gap/K_max instead of per-mode rates, and no N_mode factor -- is no
 # bound in either direction, while ``mixing_time_lower`` and
-# ``mixing_time_upper_certified`` are proven ones (module docstring). The
+# ``mixing_time_upper_numerical`` are proven ones (module docstring). The
 # status below records exactly that; consumers / tooling can read these
 # constants.
 CLAIM_STATUS: Final[str] = "reference-verified-predictor-not-a-bound"
@@ -200,9 +202,10 @@ def compute_zhou_predictor(
        :data:`CLAIM_STATUS`): the cited reference arXiv:2601.06256 is
        independently verified (S6 re-audit 2026-06-04, v3). In the trace norm
        ``||rho(t) - rho_inf||_1`` (twice the trace distance),
-       ``mixing_time_lower`` and ``mixing_time_upper_certified`` bound the
-       mixing time from below and above; ``mixing_time_upper`` is the
-       Zhou-type predictor and bounds nothing. See the module docstring for
+       ``mixing_time_lower`` and ``mixing_time_upper_numerical`` bound the
+       mixing time from below and above; ``mixing_time_predictor`` (formerly
+       ``mixing_time_upper``, now a deprecated alias) is the Zhou-type
+       predictor and bounds nothing. See the module docstring for
        the proofs and the exact differences from Zhou's Eq.(16).
 
     Parameters
@@ -215,10 +218,10 @@ def compute_zhou_predictor(
     petermann_factor
         Optional precomputed Petermann ``K_max`` (D9). Recomputed if omitted.
         When supplied, no eigenvectors are read and
-        ``mixing_time_upper_certified`` is ``inf``.
+        ``mixing_time_upper_numerical`` is ``inf``.
     gap
         Optional precomputed spectral gap (D1). Recomputed if omitted. The
-        certified upper bound never uses it: it reads the operator's own
+        numerical upper bound never uses it: it reads the operator's own
         rates.
 
     Returns
@@ -242,7 +245,7 @@ def compute_zhou_predictor(
     # preserve them verbatim in the abstention so a manifest reader can see
     # WHICH value caused it. The test is finiteness, not a threshold, so it is
     # unit-agnostic; ``+inf`` is refused on the same ground -- it is not a
-    # measurement either, and an infinite K would poison ``t_upper`` exactly as
+    # measurement either, and an infinite K would poison ``t_pred`` exactly as
     # the certified recomputation path already documents for defective modes.
     #
     # MERGE NOTE (2026-09-08): this finding was repaired twice, independently
@@ -257,7 +260,7 @@ def compute_zhou_predictor(
     if supplied_gap_unavailable or supplied_petermann_unavailable:
         return ZhouPredictorResult(
             mixing_time_lower=float("inf"),
-            mixing_time_upper=float("inf"),
+            mixing_time_predictor=float("inf"),
             epsilon=epsilon,
             converged=False,
             gap=float(gap) if gap is not None else float("nan"),
@@ -269,8 +272,8 @@ def compute_zhou_predictor(
         )
 
     # No eigenvectors, no projector norms: without the recomputation below the
-    # certified bound makes no claim.
-    certified_upper = float("inf")
+    # numerical upper bound makes no claim.
+    numerical_upper = float("inf")
     if gap is None or petermann_factor is None:
         # Round-13 review: D24's recomputation must not retain a solver
         # failure that the spectral and Mpemba paths repair. On the stiff
@@ -300,7 +303,7 @@ def compute_zhou_predictor(
             # caller-supplied values exactly like the no-nonzero-modes branch.
             return ZhouPredictorResult(
                 mixing_time_lower=float("inf"),
-                mixing_time_upper=float("inf"),
+                mixing_time_predictor=float("inf"),
                 epsilon=epsilon,
                 converged=False,
                 gap=float(gap) if gap is not None else float("nan"),
@@ -331,7 +334,7 @@ def compute_zhou_predictor(
             # (manifest-grade) result contradicted its own call arguments.
             return ZhouPredictorResult(
                 mixing_time_lower=float("inf"),
-                mixing_time_upper=float("inf"),
+                mixing_time_predictor=float("inf"),
                 epsilon=epsilon,
                 converged=False,
                 gap=float(gap) if gap is not None else 0.0,
@@ -359,19 +362,20 @@ def compute_zhou_predictor(
             K_all, clusters = resolve_mode_clusters(L_super, eigvals, vl, vr, nonzero)
             # A mode whose overlap underflows the canonical EPS_DIV floor is
             # ``inf`` there and is skipped here, as before: an inf K_max would
-            # poison the finite t_upper. Anchor I (conj-pair retention) is moot
+            # poison the finite t_pred. Anchor I (conj-pair retention) is moot
             # for the predictor, which only needs K_max over finite modes. The
-            # certified bound below skips nothing: such a mode makes it ``inf``.
+            # numerical upper bound below skips nothing: such a mode makes it
+            # ``inf``.
             K_vals = K_all[nonzero & np.isfinite(K_all)]
             petermann_factor = float(np.max(K_vals)) if K_vals.size else 1.0
-            certified_upper = _certified_upper_bound(
+            numerical_upper = _numerical_upper_bound(
                 L_super, eigvals, nonzero, K_all, clusters, epsilon
             )
 
     if gap <= 0:
         return ZhouPredictorResult(
             mixing_time_lower=float("inf"),
-            mixing_time_upper=float("inf"),
+            mixing_time_predictor=float("inf"),
             epsilon=epsilon,
             converged=False,
             gap=float(gap),
@@ -380,21 +384,21 @@ def compute_zhou_predictor(
 
     # Lower bound (proven, trace norm) and the Zhou-type predictor:
     #   t_lower = (1 / Delta) * log(1 / eps)
-    #   t_upper = (1 / Delta) * log( sqrt(K) / eps )      -- not a bound
+    #   t_pred  = (1 / Delta) * log( sqrt(K) / eps )      -- not a bound
     t_lower = float(np.log(1.0 / epsilon) / gap)
-    t_upper = float(np.log(np.sqrt(petermann_factor) / epsilon) / gap)
+    t_pred = float(np.log(np.sqrt(petermann_factor) / epsilon) / gap)
     return ZhouPredictorResult(
         mixing_time_lower=t_lower,
-        mixing_time_upper=t_upper,
+        mixing_time_predictor=t_pred,
         epsilon=epsilon,
         converged=True,
         gap=float(gap),
         petermann_factor=float(petermann_factor),
-        mixing_time_upper_certified=certified_upper,
+        mixing_time_upper_numerical=numerical_upper,
     )
 
 
-def _certified_upper_bound(
+def _numerical_upper_bound(
     L_super: np.ndarray,
     eigvals: np.ndarray,
     nonzero: np.ndarray,
@@ -477,27 +481,27 @@ def _first_time_below(log_weight: np.ndarray, rate: np.ndarray, offset: float) -
 
 
 def mixing_time_upper_bound(result: ZhouPredictorResult, eps: float | None = None) -> float:
-    """Return the predictor ``mixing_time_upper``, optionally rescaled to ``eps``.
+    """Return the predictor ``mixing_time_predictor``, optionally rescaled to ``eps``.
 
     The name predates finding 2026-12-04: the value is the Zhou-type
     predictor, which is **not** an upper bound on the mixing time (see the
-    module docstring). The proven bound ``mixing_time_upper_certified`` has no
+    module docstring). The proven bound ``mixing_time_upper_numerical`` has no
     closed-form rescaling -- recompute it with :func:`compute_zhou_predictor`.
 
     Allows reusing one predictor across multiple accuracy targets without
     re-diagonalising. Uses the stored gap to apply the analytic correction
 
-        t_upper(eps_new) = t_upper(eps_old) + log(eps_old / eps_new) / Delta
+        t_pred(eps_new) = t_pred(eps_old) + log(eps_old / eps_new) / Delta
 
     Requires the result to carry a positive ``gap`` (which the regular
     :func:`compute_zhou_predictor` always sets); raises :class:`ValueError`
     if the predictor did not converge.
     """
     if eps is None or eps == result.epsilon:
-        return result.mixing_time_upper
+        return result.mixing_time_predictor
     if not result.converged or not np.isfinite(result.gap) or result.gap <= 0.0:
         raise ValueError("Cannot rescale: predictor did not converge with a finite, positive gap")
-    return float(result.mixing_time_upper + np.log(result.epsilon / eps) / result.gap)
+    return float(result.mixing_time_predictor + np.log(result.epsilon / eps) / result.gap)
 
 
 __all__ = [

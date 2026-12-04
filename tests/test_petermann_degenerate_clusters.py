@@ -119,7 +119,7 @@ def test_depolarizing_qubits_report_unit_petermann_factors(n: int) -> None:
     assert res.converged
     assert res.petermann_factor == pytest.approx(1.0, abs=1e-12)
     # K = 1 collapses the predicted window onto ln(1/eps)/gap.
-    assert res.mixing_time_upper == pytest.approx(res.mixing_time_lower, rel=1e-12)
+    assert res.mixing_time_predictor == pytest.approx(res.mixing_time_lower, rel=1e-12)
 
 
 def test_nonbiorthogonal_eigenspace_bases_no_longer_inflate_the_factor() -> None:
