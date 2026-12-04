@@ -53,9 +53,12 @@ The following identifiers must remain synchronized or be explicitly version-bump
   default-branch 0.6.0 development line and manifest schema 1.4.
 - Keep the scientific report v2.0 FINAL as the baseline unless a new reviewed
   scientific report supersedes it.
-- Do not relabel D24 as an exact implementation of Zhou Eq.(16); keep the
-  documented status as a related, generally coarser surrogate / reference-
-  verified-bound-coarser claim.
+- Do not relabel D24 as an exact implementation of Zhou Eq.(16), and do not
+  present its predictor as a bound. The documented status is
+  `reference-verified-predictor-not-a-bound` (finding 2026-12-04, superseding
+  `reference-verified-bound-coarser`): in the trace norm, `mixing_time_lower`
+  and `mixing_time_upper_certified` are proven bounds and `mixing_time_upper`
+  is the Zhou-type predictor.
 - A public/citable v0.5.0 still depends on the archive/provenance gates in
   `docs/RELEASE_AUDIT_v0.5.0.md`: PyPI Trusted Publisher activation, direct
   Zenodo DOI verification/backfill, SWHID/public-source status, and evidence-lock

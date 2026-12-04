@@ -475,7 +475,23 @@ class DiagnosticReport:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ZhouPredictorResult:
-    """v0.2.1 post-submission Zhou universal mixing-time predictor (D24)."""
+    """v0.2.1 post-submission Zhou universal mixing-time predictor (D24).
+
+    Times refer to the trace norm ``||rho(t) - rho_inf||_1 <= epsilon`` (twice
+    the trace distance). What each time guarantees (finding 2026-12-04; proofs
+    in the :mod:`liouscope._zhou` module docstring):
+
+    * ``mixing_time_lower`` -- ``ln(1/epsilon)/gap``, a proven lower bound on
+      the mixing time of every GKSL generator with this gap.
+    * ``mixing_time_upper`` -- ``ln(sqrt(K)/epsilon)/gap``, the Zhou-type
+      predictor. **Not a bound**: two independent dephasing qubits (a normal
+      generator, ``K = 1``) already mix later.
+    * ``mixing_time_upper_certified`` -- a proven upper bound from D9's
+      spectral-projector norms, ``inf`` where no certificate exists (a decaying
+      cluster that is not certified semisimple, a caller-supplied
+      ``petermann_factor``, an unconverged record). The default keeps records
+      built before the field existed claim-free.
+    """
 
     mixing_time_lower: float
     mixing_time_upper: float
@@ -483,3 +499,4 @@ class ZhouPredictorResult:
     converged: bool
     gap: float = float("nan")
     petermann_factor: float = float("nan")
+    mixing_time_upper_certified: float = float("inf")

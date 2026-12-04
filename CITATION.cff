@@ -304,6 +304,19 @@ abstract: >-
 # diverging per-mode values. It must NOT be described as making D9 basis
 # invariant for clusters the round-off band does not detect, or for defective
 # clusters. MANIFEST_SCHEMA is unchanged.
+# Also pending for the next cut (finding 2026-12-04), a CLAIM correction of the
+# opt-in D24 predictor. Mixing times are measured in the trace norm
+# ||rho - sigma||_1 (twice the trace distance); the module had named the trace
+# distance, in which mixing_time_lower = ln(1/eps)/gap overstates the mixing
+# time (depolarizing qubit: 6.9078 against 6.2146). In the trace norm it is a
+# proven lower bound for every GKSL generator. mixing_time_upper =
+# ln(sqrt(K_max)/eps)/gap is a predictor, not an upper bound: two independent
+# dephasing qubits (normal, K_max = 1) mix later. claim_status is now
+# reference-verified-predictor-not-a-bound. A new field
+# mixing_time_upper_certified is a proven upper bound from D9's
+# cluster-projector norms, inf where a decaying cluster is not certified
+# semisimple. Reported values of the existing fields are unchanged. It must NOT
+# be described as making the predictor a bound. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad

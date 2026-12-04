@@ -307,6 +307,32 @@ def cluster_resolved_petermann(
     eigenvalues gives exactly the per-mode values. One extra complex Schur form
     is computed, and only when a cluster exists.
     """
+    factors, _clusters = resolve_mode_clusters(
+        L_super, eigenvalues, left_vectors, right_vectors, keep
+    )
+    return factors
+
+
+def resolve_mode_clusters(
+    L_super: np.ndarray,
+    eigenvalues: np.ndarray,
+    left_vectors: np.ndarray,
+    right_vectors: np.ndarray,
+    keep: np.ndarray,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, float]]]:
+    """Cluster-resolved Petermann factors and every cluster's projector norm.
+
+    Returns ``(factors, clusters)``. ``factors`` is exactly what
+    :func:`cluster_resolved_petermann` returns. ``clusters`` lists each group of
+    ``keep`` that the arithmetic does not separate as ``(members, norm)``, with
+    ``norm = ||P_C||_2`` when the cluster is semisimple at the arithmetic's
+    resolution and ``inf`` otherwise. A reader can therefore tell a measured
+    projector from the per-mode values ``factors`` keeps for a defective or
+    uncertified cluster, which describe no projector. The norm is reported even
+    when its square is past the double range, where ``factors`` keeps the
+    per-mode values: a bound on ``||e^{tL}||`` needs the norm, not its square
+    (D24's certified mixing-time bound).
+    """
     eigvals = np.asarray(eigenvalues).ravel()
     K_list: list[float] = []
     for j in range(eigvals.size):
@@ -319,22 +345,27 @@ def cluster_resolved_petermann(
             K = float((np.linalg.norm(r) ** 2 * np.linalg.norm(l) ** 2) / denom)
         K_list.append(K)
     K_arr = np.asarray(K_list, dtype=float)
+    clusters: list[tuple[np.ndarray, float]] = []
     groups = round_off_clusters(eigvals, np.flatnonzero(np.asarray(keep, dtype=bool)))
     if groups:
         measured = cluster_projectors(
             L_super, reference_eigenvalues=eigvals, clusters=groups
         )
         for members, projector in zip(groups, measured, strict=True):
+            certified = projector is not None and projector.semisimple
+            clusters.append(
+                (members, projector.norm if projector is not None and certified else np.inf)
+            )
             # A square past the double range is no measurement. ``** 2`` on a
             # Python float raises OverflowError there (review of PR #199), and
             # ``inf`` would read as a value. Such a cluster keeps its per-mode values.
             if (
                 projector is not None
-                and projector.semisimple
+                and certified
                 and projector.norm <= _LARGEST_SQUARABLE_NORM
             ):
                 K_arr[members] = projector.norm**2
-    return K_arr
+    return K_arr, clusters
 
 
 def petermann_factors(
