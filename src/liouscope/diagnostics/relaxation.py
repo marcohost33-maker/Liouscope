@@ -42,6 +42,7 @@ from ..fitting.neff import estimate_neff_geyer
 from ..fitting.prony import prony_seed
 from ..numerics.kronecker import unvec, vec
 from ..numerics.linalg import support_check
+from ..numerics.norms import scaled_euclidean_norm
 from ..numerics.propagation import (
     BACKEND_AUTO,
     UnrepresentableTrajectoryError,
@@ -989,6 +990,19 @@ def _beta_from_params(model_name: str, params: np.ndarray) -> float:
 
 
 _MODEL_FUNCTIONS = {"M0": M0, "M1": M1, "M2": M2, "M3a": M3a, "M3b": M3b}
+# Which parameters of each model carry the units of the curve. Every model is
+# homogeneous of degree one in exactly these, ``model(t, D_c p) = c model(t, p)``
+# with ``D_c`` multiplying the flagged entries by ``c`` (M3a's ``B`` is an
+# amplitude per time). ``_attainable_residual_norm`` uses this to continue
+# the optimisation in the curve's own units (PR #193 review, relaxation.py:1291);
+# ``tests/test_pr193_model_selection_scale.py`` checks the homogeneity.
+_AMPLITUDE_PARAMS: dict[Callable[[np.ndarray, np.ndarray], np.ndarray], tuple[bool, ...]] = {
+    M0: (True, False),
+    M1: (True, False, True),
+    M2: (True, False, True, False),
+    M3a: (True, True, False),
+    M3b: (True, False, False, False),
+}
 # Evaluation budget of the continued optimisation in
 # ``_attainable_residual_norm``. A latency guard, not a statistical choice:
 # measured on V1, V3 and V5 (both curves) the continuation used 2 to 49
@@ -1135,31 +1149,58 @@ def _attainable_residual_norm(
     nothing. Not a bound (the problem is non-convex): what this optimiser
     reaches, which is the quantity the comparison depends on. Never larger
     than ``||W r||``; an optimiser failure returns 0.0 (unknown -> cannot be
-    excluded)."""
+    excluded).
+
+    Amplitude-scale invariant (PR #193 review, relaxation.py:1291). The
+    continuation runs in the curve's own units: ``y`` and the parameters
+    flagged in ``_AMPLITUDE_PARAMS`` are divided by ``2**e``, the power of two
+    nearest ``max|y|``. Every model is homogeneous of degree one in those
+    parameters and the whitening is linear, so this is the same least-squares
+    problem; for a curve and parameters rescaled together by a power of two it
+    is the same floating-point problem bit for bit. In the caller's units
+    SciPy squares the residual for its cost (``1e-170`` -> ``0``) and tests
+    ``xtol`` and its finite-difference steps against the absolute parameter
+    vector, so the continuation did nothing at small amplitudes and stopped
+    after one step at large ones. Norms are taken with
+    :func:`~liouscope.numerics.norms.scaled_euclidean_norm` and returned in
+    the caller's units by an exact ``ldexp``. A model not in the table is
+    continued unscaled, as before."""
     p0 = np.asarray(params, dtype=float)
     y = np.asarray(y, dtype=float)
+    amplitude = _AMPLITUDE_PARAMS.get(model)
+    peak = _finite_abs_max(y)
+    exponent = 0
+    unit_params = p0.copy()
+    if amplitude is not None and len(amplitude) == p0.size and peak > 0.0:
+        exponent = int(np.frexp(peak)[1])
+        mask = np.asarray(amplitude, dtype=bool)
+        with np.errstate(over="ignore", under="ignore"):
+            unit_params[mask] = np.ldexp(p0[mask], -exponent)
+    with np.errstate(under="ignore"):
+        y_unit = np.ldexp(y, -exponent)
 
     def w_residual(p: np.ndarray) -> np.ndarray:
         with np.errstate(all="ignore"):
-            return np.asarray(whiten(y - model(t, p)), dtype=float)
+            return np.asarray(whiten(y_unit - model(t, p)), dtype=float)
 
-    current = float(np.linalg.norm(w_residual(p0)))
-    if not (np.all(np.isfinite(p0)) and np.isfinite(current)):
+    current = scaled_euclidean_norm(w_residual(unit_params))
+    if not (np.all(np.isfinite(unit_params)) and np.isfinite(current)):
         return 0.0
     tol = float(np.finfo(float).eps)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             res = least_squares(
-                w_residual, p0, x_scale="jac",
+                w_residual, unit_params, x_scale="jac",
                 ftol=tol, xtol=tol, gtol=tol, max_nfev=_POLISH_MAX_NFEV,
             )
     except (ValueError, RuntimeError, FloatingPointError, np.linalg.LinAlgError):
         return 0.0
-    polished = float(np.linalg.norm(res.fun))
+    polished = scaled_euclidean_norm(res.fun)
     if not np.isfinite(polished):
         return 0.0
-    return min(polished, current)
+    with np.errstate(over="ignore", under="ignore"):
+        return float(np.ldexp(min(polished, current), exponent))
 
 
 def _select_model(
@@ -1288,7 +1329,12 @@ def _rank_candidates(
         with np.errstate(all="ignore"):
             resid = y - _MODEL_FUNCTIONS[name](t, fr.params)
             w_resid = whiten(resid)
-            w_resid_norm = float(np.linalg.norm(w_resid))
+            # Scaled, not ``np.linalg.norm`` (PR #193 review): the band reads
+            # only the RATIOS ``||W delta|| / ||W r||`` and attainable /
+            # reported, but the plain norm squares the residual first. At an
+            # amplitude of 1e-170 it returned 0, every band became (inf, inf),
+            # all candidates tied and a resolved M2 curve selected M0.
+            w_resid_norm = scaled_euclidean_norm(w_resid)
             attainable = (
                 _attainable_residual_norm(_MODEL_FUNCTIONS[name], t, y, fr.params, whiten)
                 if polish

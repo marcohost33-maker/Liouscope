@@ -24,6 +24,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mixing_time_upper_numerical` applied it.
 
 ### Fixed
+- **Model selection no longer depends on the amplitude unit (PR #193 review,
+  `relaxation.py:1291`; `claim_status: pending`).**
+  - **The defect.** The rounding band of `_rank_candidates` reads only ratios
+    of whitened residual norms, but formed them with `np.linalg.norm`, which
+    squares first. Measured on the resolved two-rate curve of
+    `tests/test_pr127_m2_identifiable.py` (seed 11): at amplitude 1, 1e-100,
+    1e50 and 1e90 M2 is selected alone; at 1e-170 and 1e-200 every residual
+    norm was 0, every band `(inf, inf)`, all five candidates tied and M0 was
+    selected.
+  - **Two siblings on the same path.** `_attainable_residual_norm` continued
+    the optimisation in the caller's units, where SciPy's cost underflows and
+    its `xtol` and finite-difference steps are absolute; it now runs in the
+    curve's own units (curve and amplitude parameters divided by the power of
+    two nearest `max|y|`; `_AMPLITUDE_PARAMS` records which parameters those
+    are). The Geyer `N_eff` (`fitting.neff.estimate_neff_geyer`), the AICc
+    sample size on a uniform grid, read a zero variance from the same
+    underflow: 80.0 instead of 62.70 for that M2 fit at 1e-170. It now
+    normalises like `ar1_correlation` already did (PR #134), bit-identical
+    wherever the old arithmetic stayed in range.
+  - **Result.** M2 is selected at every amplitude from 1e-200 to 1e90. With
+    the fits held fixed, a rescaling by a power of two gives bit-identical
+    bands; a power of ten moves them only by the rounding of the rescaled
+    curve (`tests/test_pr193_model_selection_scale.py`).
+  - **Not changed, measured.** Model values are clamped at `1e100`
+    (`fitting/models.py`), so a curve near 1e150 fits no candidate and the
+    selection is `"none"` (rate NaN, fail-closed). The fitter itself is not
+    unit-free for every candidate: at 1e-170 M0 and M3b take the #134
+    fallback to raw residuals and end at other parameters than at amplitude
+    1, and the AICc gaps of M0, M1, M3a and M3b change. In the two curves
+    measured this moved the tied set of the rounding-level curve, not the
+    selected model.
 - **The default relaxation window reads the resolved gap (PR #193 x PR #197,
   007acc2 integration review 2026-11-23; `claim_status: pending`).** #193
   scales the default window to `horizon / gap` for every `gap > 0`, so a
