@@ -222,7 +222,9 @@ def test_anchor_N_zhou_is_separate_module(pauli):
     L = build_liouvillian(H, [pauli["Z"]], [0.3])
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
     assert res.converged
-    assert res.mixing_time_upper >= res.mixing_time_lower > 0
+    # Field renamed 2026-12-04 (owner decision, #200); same value as the
+    # deprecated alias ``mixing_time_upper``, the anchor's claim is unchanged.
+    assert res.mixing_time_predictor >= res.mixing_time_lower > 0
 
 
 # --- Exact analytic anchors (anti-circularity) -------------------------------

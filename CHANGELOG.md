@@ -7,6 +7,98 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- **D24: each mixing time now states what it guarantees, and a proven upper
+  bound joins the proven lower one (finding 2026-12-04).**
+  - **The defect.** `liouscope._zhou` defined the mixing time with the trace
+    distance and called both of its times bounds (`claim_status`
+    `reference-verified-bound-coarser`). Neither statement held:
+    - `mixing_time_lower = ln(1/eps)/gap` overstates the trace-distance mixing
+      time. A depolarizing qubit mixes at `ln(500) = 6.2146` in the trace
+      distance, against the reported 6.9078 (`eps = 1e-3`).
+    - `mixing_time_upper = ln(sqrt(K_max)/eps)/gap` is not an upper bound in
+      any norm. `n` independent dephasing qubits (a normal generator,
+      `K_max = 1`, gap 1) leave the product state `|+>^n` at trace norm
+      `eps + eps^2/2` (`n = 2`) and `1.5 eps` (`n = 3`) at the predicted time,
+      and above `eps` in the trace distance from `n = 7` on. The time omits
+      Zhou's `N_mode` factor. Because it weights every mode with the slowest
+      rate, it can also lie above a proven upper bound.
+  - **The fix.**
+    - The norm is the trace norm `||.||_1`, twice the trace distance. Every
+      reported number was already computed in it. The module docstring,
+      `ZhouPredictorResult`, the how-to and the README now say so, and
+      `epsilon = 2 * eps_D` converts a trace-distance accuracy.
+    - In that norm `mixing_time_lower` is a proven lower bound for every GKSL
+      generator. The proof is in the module docstring: a pure state that
+      maximises `|<psi|A|psi>|` for an eigen-observable `A` of the slowest mode
+      stays at least `e^{-gap t}` away from its stationary limit. It covers
+      complex, degenerate and defective slowest modes, and one dephasing qubit
+      attains it. Values unchanged.
+    - The Zhou-type predictor is renamed `mixing_time_upper` ->
+      `ZhouPredictorResult.mixing_time_predictor` (owner decision 2026-12-04).
+      Values unchanged; `CLAIM_STATUS` is now
+      `reference-verified-predictor-not-a-bound`, and
+      `mixing_time_upper_bound()` documents that it rescales the predictor.
+      The old name stays readable as a deprecated alias; see **Deprecated**.
+    - New field `ZhouPredictorResult.mixing_time_upper_numerical`. It is the
+      first time at which `sqrt(d) sum_C ||P_C||_2 e^{Re(lambda_C) t}` reaches
+      `eps`, summed over the decaying eigenvalue clusters with D9's
+      cluster-projector norms. Each rate is relaxed by its first-order
+      eigenvalue uncertainty `1e3 eps_mach ||L||_F ||P_C||_2`. The value is a
+      proven upper bound when every decaying cluster is semisimple at the
+      arithmetic's resolution, and basis invariant on repeated eigenvalues,
+      where a per-mode sum over LAPACK's eigenvectors would not even be a
+      decomposition. It is `inf` (no claim) for a defective or uncertified
+      cluster, a non-finite factor, a relaxed rate that is not negative, a
+      non-square dimension, a caller-supplied `petermann_factor`, and every
+      unconverged record. The field defaults to `inf`. It is called
+      *numerical*, not *certified* (owner decision 2026-12-04): the bound is
+      proven, but evaluated in floating point without an interval enclosure,
+      and the package reserves "certified" for enclosures.
+    - New helper `liouscope.diagnostics.nonnormality.resolve_mode_clusters`
+      returns D9's factors together with each cluster's projector norm (`inf`
+      where uncertified). `cluster_resolved_petermann` returns the same
+      factors as before.
+  - **Evidence.** `tests/test_zhou.py` runs the lower bound's witness on seven
+    generators: complex, degenerate and non-normal slowest modes, and the
+    equality case. It reproduces the predictor's two- and three-qubit
+    counterexamples, and a random qutrit generator on which the predictor
+    (4.626) exceeds the numerical upper bound (4.422). It checks that
+    bound against `sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps` through `expm`, SVD
+    and null spaces, a path independent of D24's. One dephasing or
+    depolarizing qubit gives the closed form `ln(sqrt(2)/eps)`.
+  - **Limits.**
+    - The bound spends `sqrt(d) ||P_C||_2` on every cluster. Zhou's per-mode
+      `C_j` could tighten a simple eigenvalue's term by up to `ln(d)/gap`.
+    - A stiff, strongly non-normal operator gets `inf` once the eigenvalue
+      allowance reaches its rates.
+    - The inequality is proven, but the value is computed in floating point
+      with a first-order eigenvalue allowance. It is not an interval-arithmetic
+      enclosure and must not be called certified.
+    - `rho_inf` is each initial state's own stationary limit. With several
+      stationary states (pure dephasing), the times measure convergence to
+      that limit, not mixing towards one fixed state, which never happens
+      there. The lower bound holds in both readings; the numerical upper bound
+      holds only in the first.
+    - The numerical upper bound must NOT be described as making the predictor
+      a bound, or as a bound at exceptional points.
+    - MANIFEST_SCHEMA is unchanged: D24 is opt-in and not part of the run
+      manifest.
+
+### Deprecated
+- **D24: `ZhouPredictorResult.mixing_time_upper`** (owner decision
+  2026-12-04). Use `mixing_time_predictor`, which holds the same value; the
+  old name read as an upper bound, which the predictor is not. Reading the old
+  attribute still works and returns that value bit for bit, but emits a
+  `DeprecationWarning`. Migration notes:
+  - The alias is read-only. Constructing `ZhouPredictorResult` or calling
+    `dataclasses.replace` with the keyword `mixing_time_upper` raises
+    `TypeError`; pass `mixing_time_predictor`.
+  - Field-based serialisation (`dataclasses.fields`, `dataclasses.asdict`)
+    and `repr` show the key `mixing_time_predictor` instead of
+    `mixing_time_upper`. No package writer serialises this record (D24 is not
+    part of `DiagnosticReport` or the run manifest).
+  - `mixing_time_upper_bound()` keeps its name and still returns the
+    predictor, rescaled; it does not warn.
 - **D9 / D24: repeated eigenvalues no longer inflate the Petermann factor
   (finding 2026-12-03).**
   - **The defect.** D9 computed `K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2`
