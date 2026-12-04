@@ -123,7 +123,9 @@ def test_zhou_defective_mode_does_not_poison_kmax():
     The Petermann-style guard in _zhou uses the canonical EPS_DIV floor and
     ``continue`` so that t_upper stays finite when a mode is (numerically)
     defective. A 2x2 Jordan-like generator has a vanishing left/right overlap;
-    the predictor must still return a finite, converged upper bound.
+    the predictor must still return a finite, converged value. Skipping the
+    defective pair is admissible for the predictor only (finding 2026-12-04):
+    the certified upper bound makes no claim on the same operator.
     """
     # Jordan block embedded so it has a real spectral gap and a defective pair.
     L = np.array(
@@ -139,6 +141,7 @@ def test_zhou_defective_mode_does_not_poison_kmax():
     assert res.converged
     assert np.isfinite(res.mixing_time_upper)
     assert np.isfinite(res.petermann_factor)
+    assert res.mixing_time_upper_certified == np.inf
 
 
 # --------------------------------------------------------------------------

@@ -30,7 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     - In that norm `mixing_time_lower` is a proven lower bound for every GKSL
       generator. The proof is in the module docstring: a pure state that
       maximises `|<psi|A|psi>|` for an eigen-observable `A` of the slowest mode
-      stays at least `e^{-gap t}` away from the steady state. It covers
+      stays at least `e^{-gap t}` away from its stationary limit. It covers
       complex, degenerate and defective slowest modes, and one dephasing qubit
       attains it. Values unchanged.
     - `mixing_time_upper` is the Zhou-type predictor. Values unchanged;
@@ -60,13 +60,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     bound against `sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps` through `expm`, SVD
     and null spaces, a path independent of D24's. One dephasing or
     depolarizing qubit gives the closed form `ln(sqrt(2)/eps)`.
-  - **Limits.** The bound spends `sqrt(d) ||P_C||_2` on every cluster. Zhou's
-    per-mode `C_j` could tighten a simple eigenvalue's term by up to
-    `ln(d)/gap`. A stiff, strongly non-normal operator gets `inf` once the
-    eigenvalue allowance reaches its rates. It must NOT be described as making
-    the predictor a bound, or as a bound at exceptional points.
-    MANIFEST_SCHEMA is unchanged: D24 is opt-in and not part of the run
-    manifest.
+  - **Limits.**
+    - The bound spends `sqrt(d) ||P_C||_2` on every cluster. Zhou's per-mode
+      `C_j` could tighten a simple eigenvalue's term by up to `ln(d)/gap`.
+    - A stiff, strongly non-normal operator gets `inf` once the eigenvalue
+      allowance reaches its rates.
+    - The inequality is exact, but the value is computed in floating point
+      with a first-order eigenvalue allowance. It is certified in the sense of
+      the zero-mode certificate, not as an interval-arithmetic enclosure.
+    - `rho_inf` is each initial state's own stationary limit. With several
+      stationary states (pure dephasing), the times measure convergence to
+      that limit, not mixing towards one fixed state, which never happens
+      there. The lower bound holds in both readings; the certified upper bound
+      holds only in the first.
+    - The certified bound must NOT be described as making the predictor a
+      bound, or as a bound at exceptional points.
+    - MANIFEST_SCHEMA is unchanged: D24 is opt-in and not part of the run
+      manifest.
 - **D9 / D24: repeated eigenvalues no longer inflate the Petermann factor
   (finding 2026-12-03).**
   - **The defect.** D9 computed `K_j = ||r_j||^2 ||l_j||^2 / |<l_j, r_j>|^2`

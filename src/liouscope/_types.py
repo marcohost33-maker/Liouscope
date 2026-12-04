@@ -478,8 +478,11 @@ class ZhouPredictorResult:
     """v0.2.1 post-submission Zhou universal mixing-time predictor (D24).
 
     Times refer to the trace norm ``||rho(t) - rho_inf||_1 <= epsilon`` (twice
-    the trace distance). What each time guarantees (finding 2026-12-04; proofs
-    in the :mod:`liouscope._zhou` module docstring):
+    the trace distance), with ``rho_inf`` the initial state's own stationary
+    limit. On a degenerate stationary manifold (pure dephasing) that is not
+    mixing towards one fixed state, which never happens there. What each time
+    guarantees (finding 2026-12-04; proofs in the :mod:`liouscope._zhou`
+    module docstring):
 
     * ``mixing_time_lower`` -- ``ln(1/epsilon)/gap``, a proven lower bound on
       the mixing time of every GKSL generator with this gap.
@@ -490,7 +493,9 @@ class ZhouPredictorResult:
       spectral-projector norms, ``inf`` where no certificate exists (a decaying
       cluster that is not certified semisimple, a caller-supplied
       ``petermann_factor``, an unconverged record). The default keeps records
-      built before the field existed claim-free.
+      built before the field existed claim-free. The inequality is exact; the
+      value is evaluated in floating point with a first-order allowance for
+      eigenvalue error, not enclosed by interval arithmetic.
     """
 
     mixing_time_lower: float

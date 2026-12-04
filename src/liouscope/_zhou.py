@@ -40,6 +40,14 @@ while every number here follows the trace norm. Read in the trace distance,
 ``ln(1/eps)/gap`` overstates the mixing time of a depolarizing qubit (6.908
 against 6.215 at ``eps = 1e-3``).
 
+``rho_inf`` depends on ``rho_0`` whenever the stationary state is not unique
+(pure dephasing keeps every diagonal state). No single state then attracts
+every ``rho_0``: the time to mix towards one fixed ``sigma`` is infinite, and
+``t_mix`` above is a different quantity, the time every initial state needs to
+reach its own stationary limit. With a unique steady state the two coincide.
+The lower bound holds for both readings. The certified upper bound and the
+pure-dephasing anchor refer to the per-state limit only.
+
 Lower bound (every generator)
 -----------------------------
 
@@ -82,9 +90,17 @@ number). It is ``inf`` -- no claim -- when a decaying cluster is defective or
 not certified, a factor is not finite, a relaxed rate is not negative,
 ``L_super`` is not ``d^2 x d^2``, or the caller supplied ``petermann_factor``
 (no eigenvectors are read then). The rates and norms are the operator's own,
-measured here, never a caller-supplied ``gap``. Zhou's per-mode ``C_j`` below
-could replace ``sqrt(d) ||P_C||_2`` for a simple eigenvalue and tighten the
-bound by up to ``ln(d)/gap``. It is not used here.
+measured here, never a caller-supplied ``gap``.
+
+The inequality is exact; its evaluation is not an enclosure. Eigenvalues and
+projector norms come from LAPACK, and only the first-order eigenvalue error is
+allowed for, so a cluster that passes the semisimplicity check can still lie
+close to an exceptional point. "Certified" is meant as in the zero-mode
+certificate: a stated premise, checked at the arithmetic's resolution, with
+``inf`` when it fails. It is not interval arithmetic.
+
+Zhou's per-mode ``C_j`` below could replace ``sqrt(d) ||P_C||_2`` for a simple
+eigenvalue and tighten the bound by up to ``ln(d)/gap``. It is not used here.
 
 Relation to Zhou's Eq. (16)
 ---------------------------

@@ -172,7 +172,9 @@ Its `claim_status` is **reference-verified-predictor-not-a-bound** — the cited
 reference (Yi-Neng Zhou, "Universal Predictors for Mixing Time more than
 Liouvillian Gap", arXiv:2601.06256, v3 2026-05-20) was independently verified
 (re-audit 2026-06-04). Mixing times are measured in the trace norm
-`||rho - sigma||_1`, twice the trace distance. `mixing_time_lower =
+`||rho(t) - rho_inf||_1`, twice the trace distance, towards each initial
+state's own stationary limit `rho_inf`. With several stationary states, as in
+pure dephasing, this is not mixing towards one fixed state. `mixing_time_lower =
 ln(1/eps)/gap` is a proven lower bound for every GKSL generator.
 `mixing_time_upper_certified` is a proven upper bound built from D9's
 spectral-projector norms, and `inf` when a decaying eigenvalue cluster is not

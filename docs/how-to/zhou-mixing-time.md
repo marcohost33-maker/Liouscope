@@ -40,7 +40,7 @@ A supplied `petermann_factor` means no eigenvectors are read, so
 `mixing_time_upper_certified` is then `inf`. A supplied `gap` never enters the
 certified bound, which reads the operator's own rates.
 
-## The norm
+## Definition and norm
 
 The mixing time is measured in the **trace norm**, twice the trace distance:
 
@@ -52,6 +52,14 @@ $$
 For an accuracy $\epsilon_D$ in the trace distance $\tfrac12\lVert\cdot\rVert_1$,
 pass `epsilon = 2 * eps_D`.
 
+$\rho_\infty = \lim_{t\to\infty} e^{tL}\rho_0$ is the initial state's own
+stationary limit. With a unique steady state this is the usual mixing time.
+With several stationary states, as in pure dephasing, no single state attracts
+every $\rho_0$. The time to mix towards one fixed state is then infinite, and
+$t_{\text{mix}}$ above measures something else: how long each initial state
+takes to reach its own limit. The lower bound holds for both readings. The
+certified upper bound refers to the per-state limit only.
+
 ## What each number guarantees
 
 | Field | Formula | Guarantee |
@@ -62,7 +70,7 @@ pass `epsilon = 2 * eps_D`.
 
 - **Lower bound.** A pure initial state that maximises
   $\lvert\langle\psi|A|\psi\rangle\rvert$ for an eigen-observable $A$ of the
-  slowest mode stays at least $e^{-\Delta t}$ away from the steady state, in
+  slowest mode stays at least $e^{-\Delta t}$ away from its stationary limit, in
   trace norm, for all $t$. This covers complex, degenerate and defective slowest
   modes. One dephasing qubit attains the bound exactly.
 - **Certified upper bound.** $P_C$ are the spectral projectors of the decaying
@@ -73,6 +81,11 @@ pass `epsilon = 2 * eps_D`.
   is `inf` for a defective (exceptional-point) or uncertified cluster, a
   non-finite factor, a relaxed rate that is not negative, a non-square
   dimension, a caller-supplied `petermann_factor`, and every unconverged record.
+  The inequality is exact. The number is computed in floating point from
+  LAPACK's eigendecomposition, allowing only for first-order eigenvalue error,
+  so it is not an interval-arithmetic enclosure. "Certified" means what it
+  means for the zero-mode certificate: the premise is checked at the
+  arithmetic's resolution, and the result is `inf` when the check fails.
 - **Predictor.** It is in the family of Zhou's Eq. (16), but without the
   $N_{\text{mode}}$ prefactor and with one global gap and $K_{\max}$. It can be
   too early: two independent dephasing qubits (a normal generator,
