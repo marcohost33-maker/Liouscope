@@ -176,10 +176,12 @@ Liouvillian Gap", arXiv:2601.06256, v3 2026-05-20) was independently verified
 state's own stationary limit `rho_inf`. With several stationary states, as in
 pure dephasing, this is not mixing towards one fixed state. `mixing_time_lower =
 ln(1/eps)/gap` is a proven lower bound for every GKSL generator.
-`mixing_time_upper_numerical` is a proven upper bound built from D9's
-spectral-projector norms, evaluated in floating point without an
-interval enclosure, and `inf` when a decaying eigenvalue cluster is not
-semisimple at the arithmetic's resolution. `mixing_time_predictor =
+`mixing_time_upper_numerical` is a proven upper bound built from the
+spectral projectors of the decaying modes (Zhou's trace-norm factor `C_j` for
+a simple eigenvalue, D9's projector norm for a repeated one), evaluated in
+floating point without an interval enclosure, and `inf` when a decaying
+eigenvalue cluster is not semisimple at the arithmetic's resolution.
+`stationary_unique` says whether the stationary state is unique. `mixing_time_predictor =
 ln(sqrt(K_max)/eps)/gap` (formerly `mixing_time_upper`, now a deprecated
 alias that warns) is in the
 family of Zhou's Eq.(16) but omits its `N_mode` factor and uses the Petermann
