@@ -501,6 +501,13 @@ class ZhouPredictorResult:
       allowance for eigenvalue error and is not enclosed by interval
       arithmetic. Hence "numerical": among D24's bound field names,
       "certified" is kept for interval enclosures.
+
+    ``stationary_unique`` names the reading (issue #203): ``True`` -- one
+    stationary state, the times are the usual mixing time towards it;
+    ``False`` -- a degenerate stationary manifold, the times refer to each
+    initial state's own limit; ``None`` -- not determined (no spectrum was
+    read, the record is unconverged, or the operator has no zero mode). The
+    count is the audited zero set's, at the arithmetic's resolution.
     """
 
     mixing_time_lower: float
@@ -510,6 +517,7 @@ class ZhouPredictorResult:
     gap: float = float("nan")
     petermann_factor: float = float("nan")
     mixing_time_upper_numerical: float = float("inf")
+    stationary_unique: bool | None = None
 
     @property
     def mixing_time_upper(self) -> float:
