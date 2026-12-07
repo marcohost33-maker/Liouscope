@@ -65,13 +65,13 @@ def test_zhou_result_carries_gap_and_petermann():
 
 
 def test_zhou_rescale_matches_recompute():
-    """Rescaling via :func:`mixing_time_upper_bound` matches a fresh computation."""
+    """Rescaling via :func:`rescale_mixing_time_predictor` matches a fresh computation."""
     sx = np.array([[0, 1], [1, 0]], dtype=complex)
     sz = np.array([[1, 0], [0, -1]], dtype=complex)
     L = build_liouvillian(0.5 * sx, [sz], [0.3])
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
     new_eps = 1e-6
-    rescaled = _zhou.mixing_time_upper_bound(res, eps=new_eps)
+    rescaled = _zhou.rescale_mixing_time_predictor(res, eps=new_eps)
     fresh = _zhou.compute_zhou_predictor(L, epsilon=new_eps)
     assert abs(rescaled - fresh.mixing_time_predictor) < 1e-9
     # Tighter epsilon means longer mixing time.
@@ -83,14 +83,14 @@ def test_zhou_rescale_identity():
     sz = np.array([[1, 0], [0, -1]], dtype=complex)
     L = build_liouvillian(0.5 * sx, [sz], [0.3])
     res = _zhou.compute_zhou_predictor(L, epsilon=1e-3)
-    assert _zhou.mixing_time_upper_bound(res) == res.mixing_time_predictor
-    assert _zhou.mixing_time_upper_bound(res, eps=res.epsilon) == res.mixing_time_predictor
+    assert _zhou.rescale_mixing_time_predictor(res) == res.mixing_time_predictor
+    assert _zhou.rescale_mixing_time_predictor(res, eps=res.epsilon) == res.mixing_time_predictor
 
 
 def test_zhou_rescale_rejects_unconverged():
     res = _zhou.compute_zhou_predictor(np.zeros((4, 4), dtype=complex), epsilon=1e-3)
     with pytest.raises(ValueError, match="converge"):
-        _zhou.mixing_time_upper_bound(res, eps=1e-6)
+        _zhou.rescale_mixing_time_predictor(res, eps=1e-6)
 
 
 # --- Anchor (Zhou predictor) -------------------------------------------------
@@ -455,14 +455,43 @@ def test_mixing_time_predictor_is_not_an_upper_bound(n):
     assert distance(res.mixing_time_upper_numerical) <= _EPS
 
 
-@pytest.mark.parametrize("case", sorted(_WINDOW_CASES))
-def test_numerical_upper_bounds_the_propagator(case):
-    """``sqrt(d) ||e^{tL}(I - P_0)||_2 <= eps`` at ``mixing_time_upper_numerical``.
+def _worst_trace_norm(L, t, d, starts=24, sweeps=200, seed=0):
+    """Largest ``||e^{tL}[rho_0] - rho_inf||_1`` an alternating search finds.
 
-    ``sqrt(d)`` times the largest singular value bounds ``||X(t)||_1`` for
-    every initial state (``||rho_0||_2 <= 1``), so the check proves the bound
-    for these operators along an independent path (``expm`` + SVD + null
-    spaces) to the one D24 takes (eigenvectors + cluster projectors).
+    A lower estimate of the supremum over states, by a see-saw on pure states
+    (the supremum of a convex function is attained there). For ``X = E[psi
+    psi^H]`` the sign matrix ``S`` of ``X`` gives ``||X||_1 = <psi| E^H[S]
+    |psi>``, and the top eigenvector of ``E^H[S]`` cannot decrease it. Path:
+    ``expm`` and null spaces, none of D24's eigenvectors.
+    """
+    n = d * d
+    E = sla.expm(t * L) @ (np.eye(n) - _stationary_projector(L))
+    gen = np.random.default_rng(seed)
+    best = 0.0
+    for _ in range(starts):
+        psi = gen.normal(size=d) + 1j * gen.normal(size=d)
+        for _ in range(sweeps):
+            psi = psi / np.linalg.norm(psi)
+            x = _unvec(E @ _vec(np.outer(psi, psi.conj())), d)
+            vals, vecs = np.linalg.eigh((x + x.conj().T) / 2)
+            sign = (vecs * np.where(vals >= 0.0, 1.0, -1.0)) @ vecs.conj().T
+            dual = _unvec(E.conj().T @ _vec(sign), d)
+            psi = np.linalg.eigh((dual + dual.conj().T) / 2)[1][:, -1]
+        best = max(best, _trace_norm(_unvec(E @ _vec(np.outer(psi, psi.conj())), d)))
+    return best
+
+
+@pytest.mark.parametrize("case", sorted(_WINDOW_CASES))
+def test_numerical_upper_bounds_every_state_found(case):
+    """No state is farther than ``eps`` from its limit at the bound (#203).
+
+    The bound weighs a simple eigenvalue with Zhou's ``C_j`` (induced trace
+    norm of its rank-one projector), so ``sqrt(d) ||e^{tL}||_2`` no longer
+    bounds it from above and cannot serve as the check. The adversarial search
+    is a lower estimate of the supremum: it can refute the bound, and the
+    proof is the module docstring's. The window is consistent, and at the
+    lower bound the same search does find a state beyond ``eps``, so it has
+    the power to refute.
     """
     L = _WINDOW_CASES[case]()
     d = int(round(np.sqrt(L.shape[0])))
@@ -470,8 +499,79 @@ def test_numerical_upper_bounds_the_propagator(case):
     t = res.mixing_time_upper_numerical
     assert np.isfinite(t)
     assert res.mixing_time_lower <= t
-    propagator = sla.expm(t * L) @ (np.eye(L.shape[0]) - _stationary_projector(L))
-    assert np.sqrt(d) * np.linalg.norm(propagator, 2) <= _EPS * (1.0 + _TOL)
+    assert _worst_trace_norm(L, t, d) <= _EPS * (1.0 + _TOL)
+    assert _worst_trace_norm(L, res.mixing_time_lower, d) >= _EPS * (1.0 - 1e-6)
+
+
+def _simple_modes(L):
+    """``(j, eigenvalues, left, right, K)`` for the unclustered decaying modes."""
+    from liouscope.diagnostics.nonnormality import resolve_mode_clusters
+    from liouscope.numerics.linalg import certified_eig
+
+    decomp, cert = certified_eig(L)
+    ev, vl, vr = decomp.eigenvalues, decomp.left_vectors, decomp.right_vectors
+    keep = np.abs(ev) > cert.zero_set_tolerance(ev, name="ev")
+    factors, clusters = resolve_mode_clusters(L, ev, vl, vr, keep)
+    clustered = np.zeros(ev.size, dtype=bool)
+    for members, _norm in clusters:
+        clustered[members] = True
+    return np.flatnonzero(keep & ~clustered), ev, vl, vr, factors
+
+
+@pytest.mark.parametrize("case", ["random-d3", "random-d4", "driven-damped"])
+def test_trace_norm_factor_is_the_induced_norm_of_the_projector(case):
+    """``C_j = ||P_j||_{1->1}``, attained, and never above ``sqrt(d K_j)`` (#203).
+
+    ``P_j = r_j l_j^H / (l_j^H r_j)`` is built here as a matrix on vectorised
+    operators. The top singular pair ``(u, v)`` of ``sigma_j`` gives the
+    rank-one input ``u v^H`` with ``||X||_1 = 1`` that attains ``C_j``, and
+    random inputs stay below it. The value does not depend on the
+    vectorisation convention.
+    """
+    L = _WINDOW_CASES[case]()
+    d = int(round(np.sqrt(L.shape[0])))
+    simple, _ev, vl, vr, factors = _simple_modes(L)
+    assert simple.size >= 2
+    gen = np.random.default_rng(1)
+    for j in simple:
+        left, right = vl[:, j], vr[:, j]
+        c_j = _zhou._trace_norm_factor(left, right, d)
+        assert c_j <= np.sqrt(d * factors[j]) * (1.0 + _TOL)
+        assert c_j >= 1.0 - _TOL  # a projector: ||P||_{1->1} >= 1
+        projector = np.outer(right, left.conj()) / np.vdot(left, right)
+        np.testing.assert_allclose(projector @ projector, projector, atol=1e-9 * c_j)
+        u, _sv, vh = np.linalg.svd(_unvec(left, d))
+        attained = _schatten_1(_unvec(projector @ _vec(np.outer(u[:, 0], vh[0])), d))
+        assert attained == pytest.approx(c_j, rel=1e-9)
+        for _ in range(20):
+            x = gen.normal(size=(d, d)) + 1j * gen.normal(size=(d, d))
+            image = _unvec(projector @ _vec(x), d)
+            assert _schatten_1(image) <= c_j * _schatten_1(x) * (1.0 + 1e-9)
+        # Row-stacked eigenvectors are the transposed matrices: same norms.
+        transposed = _zhou._trace_norm_factor(
+            _unvec(left, d).T.reshape(-1), _unvec(right, d).T.reshape(-1), d
+        )
+        assert transposed == pytest.approx(c_j, rel=1e-12)
+
+
+def _schatten_1(x):
+    return float(np.sum(np.linalg.svd(x, compute_uv=False)))
+
+
+def test_numerical_upper_closed_form_with_simple_eigenvalues():
+    """Precessing, damped qubit: ``2 x + 2 x^2 = eps`` at ``x = e^{-t/2}`` (#203).
+
+    The coherences ``|0><1|`` and ``|1><0|`` decay at ``-1/2 -+ 2i``: two
+    simple eigenvalues with rank-one, orthogonal projectors, ``C_j = 1`` each
+    (the Schatten-2 weight would be ``sqrt(2)``). The population mode at
+    ``-1`` has ``rho = diag(1, -1)`` and ``sigma = |1><1|``: ``C = 2``.
+    """
+    res = _zhou.compute_zhou_predictor(_precessing_damped_qubit(), epsilon=_EPS)
+    x = (np.sqrt(1.0 + 2.0 * _EPS) - 1.0) / 2.0
+    assert res.mixing_time_upper_numerical == pytest.approx(-2.0 * np.log(x), rel=_TOL)
+    # Strictly shorter than the Schatten-2 form 2 sqrt(2) x + 2 x^2 = eps.
+    x2 = (np.sqrt(2.0 + 2.0 * _EPS) - np.sqrt(2.0)) / 2.0
+    assert res.mixing_time_upper_numerical < -2.0 * np.log(x2) - 0.5
 
 
 @pytest.mark.parametrize("case", ["dephasing-1", "depolarizing-1"])
@@ -565,15 +665,13 @@ def test_mixing_time_predictor_can_exceed_the_numerical_bound():
     fastest mode (``Re lambda = -7.10``) while the slowest (``-1.77``) has
     ``K = 2.03``. The predictor charges the large factor at the slowest rate
     (4.626); the numerical upper bound charges each factor at its own rate
-    (4.422).
+    (4.314 with Zhou's ``C_j`` weights; 4.422 with the Schatten-2 weights it
+    used before issue #203).
     """
     L = _random_gksl(3, 4)
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
     assert res.mixing_time_predictor > res.mixing_time_upper_numerical + 0.1
-    propagator = sla.expm(res.mixing_time_upper_numerical * L) @ (
-        np.eye(L.shape[0]) - _stationary_projector(L)
-    )
-    assert np.sqrt(3.0) * np.linalg.norm(propagator, 2) <= _EPS * (1.0 + _TOL)
+    assert _worst_trace_norm(L, res.mixing_time_upper_numerical, 3) <= _EPS * (1.0 + _TOL)
 
 
 # --------------------------------------------------------------------------
@@ -639,15 +737,168 @@ def test_field_names_follow_the_owner_decision():
 
 @pytest.mark.parametrize("eps", [None, 1.0e-6])
 def test_rescale_helper_reads_the_new_field_without_warning(eps):
-    """``mixing_time_upper_bound`` must not route through the deprecated alias."""
+    """``rescale_mixing_time_predictor`` must not route through the deprecated alias."""
     L = _random_gksl(3, 4)
     res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        value = _zhou.mixing_time_upper_bound(res, eps=eps)
+        value = _zhou.rescale_mixing_time_predictor(res, eps=eps)
     assert [w.category for w in record] == []
     if eps is None:
         assert value.hex() == res.mixing_time_predictor.hex()
     else:  # independent path: a fresh computation at the new accuracy
         fresh = _zhou.compute_zhou_predictor(L, epsilon=eps)
         assert value == pytest.approx(fresh.mixing_time_predictor, rel=1e-9)
+
+
+# --------------------------------------------------------------------------
+# Issue #203: D24 follow-ups.
+#   1. mixing_time_upper_bound() -> rescale_mixing_time_predictor() (alias kept)
+#   2. ZhouPredictorResult.stationary_unique
+#   3. Zhou's C_j as the weight of a simple eigenvalue (tests above)
+#   4. clusters with internal dynamics, and the approach to an exceptional point
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("eps", [None, 1.0e-6])
+def test_deprecated_rescale_name_returns_the_same_bits_and_warns(eps):
+    """The old function name returns the new one's value bit for bit and warns."""
+    res = _zhou.compute_zhou_predictor(_random_gksl(3, 4), epsilon=_EPS)
+    new = _zhou.rescale_mixing_time_predictor(res, eps=eps)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        old = _zhou.mixing_time_upper_bound(res, eps=eps)
+    assert [w.category for w in record] == [DeprecationWarning]
+    assert "rescale_mixing_time_predictor" in str(record[0].message)
+    assert type(old) is float
+    assert old.hex() == new.hex()
+    # stacklevel=2: the warning names the caller's line, not the alias.
+    assert Path(record[0].filename).resolve() == Path(__file__).resolve()
+    assert {"mixing_time_upper_bound", "rescale_mixing_time_predictor"} <= set(_zhou.__all__)
+
+    # The alias keeps the error contract of the function it forwards to.
+    unconverged = _zhou.compute_zhou_predictor(np.zeros((4, 4), dtype=complex))
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="did not converge"):
+        _zhou.mixing_time_upper_bound(unconverged, eps=1e-6)
+
+
+def test_stationary_unique_names_the_reading(pauli):
+    """``True`` one steady state, ``False`` a manifold, ``None`` not determined."""
+    unique = _zhou.compute_zhou_predictor(_driven_damped_qubit(), epsilon=_EPS)
+    assert unique.converged and unique.stationary_unique is True
+    # Pure dephasing keeps every diagonal state: 2^n zero modes.
+    for n in (1, 2):
+        manifold = _zhou.compute_zhou_predictor(_dephasing_qubits(n), epsilon=_EPS)
+        assert manifold.converged and manifold.stationary_unique is False
+    # Depolarization is degenerate in its DECAYING spectrum only.
+    depol = _zhou.compute_zhou_predictor(_depolarizing_qubits(2), epsilon=_EPS)
+    assert depol.stationary_unique is True
+
+    # The eigenvalue-only path (supplied Petermann factor) still reads the spectrum.
+    L = build_liouvillian(0.5 * pauli["X"], [pauli["Z"]], [0.3])
+    gap_only = _zhou.compute_zhou_predictor(L, epsilon=_EPS, petermann_factor=1.0)
+    assert gap_only.converged and gap_only.stationary_unique is True
+    # Both supplied: no spectrum was read, nothing is known.
+    supplied = _zhou.compute_zhou_predictor(L, epsilon=_EPS, gap=0.3, petermann_factor=1.0)
+    assert supplied.converged and supplied.stationary_unique is None
+    # Unconverged records make no statement.
+    zero = _zhou.compute_zhou_predictor(np.zeros((4, 4), dtype=complex), epsilon=_EPS)
+    assert not zero.converged and zero.stationary_unique is None
+    # No zero mode at all: not a stationary state the flag could describe.
+    decaying = _zhou.compute_zhou_predictor(np.diag([-1.0, -2.0, -3.0, -4.0]).astype(complex))
+    assert decaying.converged and decaying.stationary_unique is None
+
+    # The default keeps records built before the field existed statement-free.
+    names = [f.name for f in dataclasses.fields(ZhouPredictorResult)]
+    assert names[-1] == "stationary_unique"
+    legacy = ZhouPredictorResult(
+        mixing_time_lower=1.0, mixing_time_predictor=1.0, epsilon=_EPS, converged=True
+    )
+    assert legacy.stationary_unique is None
+
+
+def _near_exceptional_point(delta):
+    """Driven, damped qubit; ``delta = 0`` is its exceptional point.
+
+    ``H = (Omega / 2) sigma_x`` with unit decay rate couples the Bloch
+    components ``y, z`` with eigenvalues ``-3/4 +- sqrt(1/16 - Omega^2)``: a
+    defective pair at ``Omega = 1/4``.
+    """
+    sx = np.array([[0, 1], [1, 0]], dtype=complex)
+    return build_liouvillian(0.125 * (1.0 + delta) * sx, [_SIGMA_MINUS], [1.0])
+
+
+_EP_DELTAS = (0.0, 1e-15, 1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3, 1e-2, -1e-12, -1e-8, -1e-2)
+
+
+@pytest.mark.parametrize("delta", _EP_DELTAS)
+def test_numerical_upper_holds_through_an_exceptional_point(delta):
+    """Near-defective pairs: the bound is ``inf`` or holds for every state found.
+
+    Cross-family review 2026-12-04 (B8) asked for the bound against the exact
+    mixing time next to a defective block. The slowest rate is ``-1/2`` (the
+    ``x`` component) for every ``delta``, so the lower bound stays at
+    ``ln(1/eps) / 0.5``; the pair at ``-3/4`` drives the weights. LAPACK
+    splits the pair by about ``sqrt(eps_mach)`` even at ``delta = 0``, so D24
+    sees two simple eigenvalues there and reports a finite, long time.
+    """
+    L = _near_exceptional_point(delta)
+    res = _zhou.compute_zhou_predictor(L, epsilon=_EPS)
+    assert res.converged and res.stationary_unique is True
+    assert res.mixing_time_lower == pytest.approx(2.0 * np.log(1.0 / _EPS), rel=1e-6)
+    t = res.mixing_time_upper_numerical
+    assert t >= res.mixing_time_lower
+    if np.isfinite(t):
+        assert _worst_trace_norm(L, t, 2) <= _EPS * (1.0 + _TOL)
+    # Measured 2026-12-05 on OpenBLAS: finite for every delta of this family,
+    # 14.8 at |delta| = 1e-2 and 34.6 at the exceptional point. The weights
+    # grow like 1/sqrt(|delta|) and enter through a logarithm.
+    if abs(delta) >= 1e-3:
+        assert np.isfinite(t) and t < 1.5 * res.mixing_time_lower
+
+
+def _stiff_coupled_cluster(coupling, stiffness=1.0e12):
+    """Two eigenvalues at ``-1`` coupled by ``coupling``, beside a rate ``-stiffness``.
+
+    Not a GKSL generator: the smallest operator whose cluster is "semisimple
+    at the arithmetic's resolution" while carrying a nilpotent part. The
+    resolution is ``eta = 1e3 eps_mach ||L||_F = 0.222`` here.
+    """
+    m = np.diag([0.0, -1.0, -1.0, -stiffness]).astype(complex)
+    m[1, 2] = coupling
+    return m
+
+
+@pytest.mark.parametrize("coupling", [0.0, 0.05, 0.2])
+def test_numerical_upper_pays_for_a_clusters_internal_dynamics(coupling):
+    """A coupling below the resolution grows like ``(1 + c t) e^{-t}`` (#203, B8).
+
+    The cluster ``{-1, -1}`` passes the semisimplicity check for a coupling
+    ``c <= eta``, and its projector is orthogonal (norm 1). ``sqrt(d) ||P_C||_2
+    e^{-t}`` alone would reach ``eps`` at ``t0 = ln(sqrt(2)/eps)`` while the
+    propagator of the block, ``e^{-t} [[1, c t], [0, 1]]`` in closed form, is
+    still larger. The relaxed rate covers it.
+    """
+
+    def block_norm(t):  # sqrt(d) * || e^{tL} P_C ||_2, exact for this operator
+        return np.sqrt(2.0) * np.exp(-t) * np.linalg.norm([[1.0, coupling * t], [0.0, 1.0]], 2)
+
+    res = _zhou.compute_zhou_predictor(_stiff_coupled_cluster(coupling), epsilon=_EPS)
+    assert res.converged and res.petermann_factor == pytest.approx(1.0, rel=_TOL)
+    t = res.mixing_time_upper_numerical
+    assert np.isfinite(t)
+    assert block_norm(t) <= _EPS
+    t0 = np.log(np.sqrt(2.0) / _EPS)
+    assert t > t0
+    if coupling >= 0.05:  # the unrelaxed time is too early by the factor 1 + c t0
+        assert block_norm(t0) > _EPS * (1.0 + 0.3 * coupling * t0)
+    # The allowance is eta (||P_C||_2 + 2) on the cluster's rate.
+    eta = 1.0e3 * np.finfo(float).eps * np.linalg.norm(_stiff_coupled_cluster(coupling))
+    assert t == pytest.approx(t0 / (1.0 - 3.0 * eta), rel=1e-6)
+
+
+def test_numerical_upper_abstains_when_the_coupling_is_resolved():
+    """A coupling above the resolution is a defective cluster: no claim."""
+    res = _zhou.compute_zhou_predictor(_stiff_coupled_cluster(1.0), epsilon=_EPS)
+    assert res.converged
+    assert res.mixing_time_upper_numerical == np.inf

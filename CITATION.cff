@@ -320,6 +320,18 @@ abstract: >-
 # enclosure, inf where a decaying cluster is not semisimple at the
 # arithmetic's resolution. Reported values are unchanged. It must NOT be
 # described as making the predictor a bound. MANIFEST_SCHEMA is unchanged.
+# Also pending for the next cut (issue #203): mixing_time_upper_numerical
+# weighs a simple eigenvalue with Zhou's per-mode trace-norm factor
+# C_j = ||rho_j||_1 ||sigma_j||_op (the induced trace norm of its rank-one
+# spectral projector) instead of sqrt(d) sqrt(K_j), and relaxes a cluster's
+# rate by its internal dynamics; the field is unreleased, the lower bound and
+# the predictor are bit-identical. ZhouPredictorResult.stationary_unique
+# reports whether the stationary state is unique at the arithmetic's
+# resolution. mixing_time_upper_bound() is renamed
+# rescale_mixing_time_predictor() (deprecated alias kept). At an exceptional
+# point the bound is finite and rests on LAPACK's splitting of the defective
+# pair: describe it as numerical, never as an enclosure. MANIFEST_SCHEMA is
+# unchanged.
 keywords:
   - open quantum systems
   - Lindblad
