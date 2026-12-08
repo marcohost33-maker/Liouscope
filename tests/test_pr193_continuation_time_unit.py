@@ -100,7 +100,8 @@ def test_selection_does_not_depend_on_the_time_unit(floor_fits, c: float) -> Non
     y, fits = floor_fits
     base = rx._select_model(fits, _T, y, 20.0 * U)
     # Positive control on the fixture: M0 wins among several finite
-    # candidates in natural units (measured: tied M0, M1, M2, M3a).
+    # candidates in natural units (measured tied set: M0, M1, M2, M3a on
+    # Windows / numpy 2.4.6; M0, M1, M3a on Linux / numpy 2.5.5).
     assert base[0] == "M0" and len(base[1]) >= 2, base
     assert rx._select_model(_time_rescaled(fits, c), c * _T, y, 20.0 * U) == base
 
@@ -109,8 +110,9 @@ def test_selection_does_not_depend_on_the_time_unit(floor_fits, c: float) -> Non
 def test_attainable_m0_residual_does_not_depend_on_the_time_unit(floor_fits, c: float) -> None:
     """The continuation is an optimiser endpoint, not a rounded function of the
     data, so it is compared bit for bit only under powers of two (below).
-    Here: within 1e-3 relative of the natural-unit value. Measured spread
-    3.8e-5 at 1e12 (Windows); the defect was a factor 55."""
+    Here: within 1e-3 relative of the natural-unit value. Measured spread at
+    1e12: 3.5e-5 (Windows, numpy 2.4.6 / scipy 1.17.1) and 3.8e-5 (Linux
+    amd64, numpy 2.5.5 / scipy 1.18.1); the defect was a factor 55."""
     y, fits = floor_fits
     fr = fits["M0"]
     a1 = _attainable("M0", fr, _T, y)
