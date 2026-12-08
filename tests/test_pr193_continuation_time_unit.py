@@ -190,18 +190,21 @@ def test_rate_table_is_the_time_homogeneity_of_each_model(name: str) -> None:
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf])
-def test_non_finite_time_sample_takes_the_window_from_the_finite_ones(bad: float) -> None:
+def test_non_finite_time_sample_takes_the_window_from_the_finite_ones(
+    floor_fits, bad: float
+) -> None:
     """A non-finite time does not poison the scale: the window is read from
     the finite samples, so a power-of-two time unit still gives the same
     float. (What the model makes of the bad sample is the model's business:
-    ``exp(-inf) = 0`` and the clamp keep the residual finite.)"""
-    y = _floor_curve()
+    ``exp(-inf) = 0`` and the clamp keep the residual finite.) Fitted M0 with
+    its AR(1) whitening, so that the continuation actually moves."""
+    y, fits = floor_fits
+    fr = fits["M0"]
     t_bad = _T.copy()
     t_bad[5] = bad
-    p = np.array([0.04, 1.0])
-    a1 = rx._attainable_residual_norm(rx.M0, t_bad, y, p, lambda v: v)
     c = math.ldexp(1.0, 40)
-    ac = rx._attainable_residual_norm(rx.M0, c * t_bad, y, p / np.array([1.0, c]), lambda v: v)
+    a1 = _attainable("M0", fr, t_bad, y)
+    ac = _attainable("M0", _time_rescaled({"M0": fr}, c)["M0"], c * t_bad, y)
     assert math.isfinite(a1) and ac == a1, (a1, ac)
 
 
