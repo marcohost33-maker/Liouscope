@@ -6,6 +6,76 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **D24: the numerical upper bound uses Zhou's `C_j` for simple eigenvalues and
+  pays for a cluster's internal dynamics (issue #203, points 3 and 4).**
+  `mixing_time_upper_numerical` is unreleased (added in #201), so this changes
+  no published value. `mixing_time_lower` and `mixing_time_predictor` are
+  bit-identical.
+  - **Sharper weight.** The bound is `sum_C W_C e^{Re(lambda_C) t} <= eps` for
+    any `W_C >= ||P_C||_{1->1}`. For a simple eigenvalue the projector has rank
+    one, `P_j[X] = rho_j tr(sigma_j^H X)`, and its induced trace norm is Zhou's
+    per-mode factor `C_j = ||rho_j||_1 ||sigma_j||_op` (paper Eq. 12). It
+    replaces `sqrt(d) sqrt(K_j)`, which it never exceeds. Repeated eigenvalues
+    keep `sqrt(d) ||P_C||_2`: no closed form of the induced norm is known for
+    rank two or more. Measured at `eps = 1e-3` (before -> after; lower bound in
+    brackets): driven damped qubit 14.611 -> 13.940 [13.816], precessing damped
+    qubit 15.895 -> 15.203 [13.816], random qutrit 4.074 -> 3.935 [3.286],
+    random `d = 4` 2.849 -> 2.660 [2.127]. Dephasing and depolarizing qubits,
+    whose decaying spectrum is clustered, are unchanged.
+  - **Clusters with internal dynamics (cross-family review 2026-12-04, B8).**
+    A cluster that is "semisimple at the arithmetic's resolution" may consist of
+    distinct eigenvalues closer than the round-off band, coupled by up to
+    `eta = 1e3 eps_mach ||L||_F`. Its propagator then grows like
+    `(1 + c t) e^{Re(mu) t}`, which one projector norm does not bound. The
+    cluster block `T11` of the Schur form gives
+    `||e^{tL} P_C||_2 <= e^{(Re(mu) + ||T11 - mu I||_2) t} ||P_C||_2` without
+    assuming diagonalisability, so a cluster's rate is now relaxed by
+    `eta (||P_C||_2 + 2)` instead of `eta ||P_C||_2`: `eta` for the block and
+    `eta` for the distance between the block's mean and the reported members.
+    The previous allowance covered the coupling whenever `||P_C||_2 >= 1`
+    (always) but not the second term. On well-scaled operators the change is of
+    relative order `1e-13`; the closed-form anchors hold at `rel = 1e-9`.
+  - **Evidence.** `tests/test_zhou.py`: `C_j` equals the induced norm of the
+    explicitly built projector, is attained by a rank-one input and is
+    invariant under the vectorisation convention; a closed-form anchor with
+    simple eigenvalues (`2 x + 2 x^2 = eps`, `x = e^{-t/2}`); an adversarial
+    see-saw search over pure states finds no state beyond `eps` at the bound
+    on seven generators and does find one at the lower bound; a stiff operator
+    whose cluster carries a coupling below the resolution, where the unrelaxed
+    time is too early by the factor `1 + c t` and the reported one is not; a
+    driven, damped qubit tuned through its exceptional point (12 detunings:
+    the point itself and `1e-15` to `1e-2`, both signs). Shrinking `C_j` by the
+    factor 0.3 fails 11 of these tests.
+  - **What the exceptional-point test found.** The documentation said the bound
+    is `inf` for a defective cluster. That holds for a pair the arithmetic
+    reports as an unresolved cluster (the exact Jordan fixture). A defective
+    pair of a physical generator is split by `?geev` by about
+    `sqrt(eps_mach ||L||)` and reaches D24 as two simple eigenvalues with
+    factors near `1e15`: the bound is then finite (34.6 against a lower bound
+    of 13.8) and held for every state found (`3e-5 eps` at the bound). The
+    module docstring and the how-to now say so, and that this rests on
+    LAPACK's typical splitting, measured and not proven.
+
+### Added
+- **`ZhouPredictorResult.stationary_unique` (issue #203, point 2).** `True`
+  when exactly one eigenvalue lies in the audited zero set, `False` when
+  several do (pure dephasing: the times then refer to each initial state's own
+  limit, not to mixing towards one state), `None` when no spectrum was read
+  (both `gap` and `petermann_factor` supplied), the record is unconverged, or
+  the operator has no zero mode. The count is taken at the arithmetic's
+  resolution. Last field, default `None`: records built without it stay
+  statement-free. `ZhouPredictorResult` is not part of the run manifest;
+  `MANIFEST_SCHEMA` is unchanged.
+
+### Deprecated
+- **`liouscope._zhou.mixing_time_upper_bound()` is renamed
+  `rescale_mixing_time_predictor()` (issue #203, point 1).** The function
+  rescales the Zhou-type predictor, which is no upper bound; the name said
+  otherwise, as `mixing_time_upper` did before #201. The old name stays in
+  `__all__` as an alias that returns the same bits (`float.hex` compared in
+  `tests/test_zhou.py`) and emits a `DeprecationWarning` at the caller's line.
+
 ### Documentation
 - **D24: Zhou's Eq. (16) is cited as the paper states it (follow-up to #201).**
   The `liouscope._zhou` module docstring quoted it as `t_mix(eps) <= ...`.

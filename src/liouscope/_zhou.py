@@ -73,37 +73,104 @@ Numerical upper bound
 
 If every decaying cluster ``C`` (eigenvalues the arithmetic does not separate;
 a simple eigenvalue is a cluster of one) is semisimple, then ``X(t) = sum_C
-e^{lambda_C t} P_C[rho_0]`` with the spectral projectors ``P_C``. With
-``||X||_1 <= sqrt(d) ||X||_2`` for ``d x d`` matrices and ``||rho_0||_2 <= 1``,
+e^{lambda_C t} P_C[rho_0]`` with the spectral projectors ``P_C``, and
 
-    || X(t) ||_1 <= sqrt(d) * sum_C ||P_C||_2 * e^{Re(lambda_C) t}.
+    || X(t) ||_1 <= sum_C W_C * e^{Re(lambda_C) t},
+    W_C >= || P_C ||_{1->1}                                    (*)
 
-``||P_C||_2`` is D9's cluster-resolved ``sqrt(K)``
-(:func:`liouscope.diagnostics.nonnormality.resolve_mode_clusters`), so the
-bound is basis invariant on repeated eigenvalues. A per-mode sum over the
-eigenvectors ``?geev`` returns would not be: inside a repeated eigenvalue those
-bases are not biorthogonal, the per-mode projectors do not add up to ``P_C``,
-and the sum guarantees nothing. ``mixing_time_upper_numerical`` is the time at
-which the right-hand side reaches ``eps``, with each rate relaxed by its
-first-order eigenvalue uncertainty ``ZERO_MODE_EPS_FACTOR * eps_mach * ||L||_F
-* ||P_C||_2`` (the #108 backward-error allowance times the cluster's condition
-number). It is ``inf`` -- no claim -- when a decaying cluster is defective or
+for any weights ``W_C`` that dominate the projectors' induced trace norms
+(``||rho_0||_1 = 1``). Two such weights are used (issue #203, point 3):
+
+* **Simple eigenvalue ``j``.** ``P_j[X] = rho_j tr(sigma_j^H X)`` has rank one,
+  with ``rho_j`` the right eigen-operator and ``sigma_j`` the dual left one,
+  ``tr(sigma_j^H rho_j) = 1``. Hence ``||P_j[X]||_1 = ||rho_j||_1
+  |tr(sigma_j^H X)| <= ||rho_j||_1 ||sigma_j||_op ||X||_1``: the weight is
+  Zhou's per-mode factor ``C_j = ||rho_j||_1 ||sigma_j||_op`` (paper Eq. 12).
+  ``||rho||_1 <= sqrt(d) ||rho||_2`` and ``||sigma||_op <= ||sigma||_2`` give
+  ``C_j <= sqrt(d) sqrt(K_j)``, so this weight is never worse than the
+  Schatten-2 one below and shortens the bound by up to ``ln(d)/gap``.
+* **Repeated eigenvalue (cluster of two or more).** ``W_C = sqrt(d)
+  ||P_C||_2``, from ``||X||_1 <= sqrt(d) ||X||_2`` for ``d x d`` matrices and
+  ``||rho_0||_2 <= 1``. ``||P_C||_2`` is D9's cluster-resolved ``sqrt(K)``
+  (:func:`liouscope.diagnostics.nonnormality.resolve_mode_clusters`), so the
+  weight is basis invariant. A per-mode sum over the eigenvectors ``?geev``
+  returns would not be: inside a repeated eigenvalue those bases are not
+  biorthogonal, the per-mode projectors do not add up to ``P_C``, and the sum
+  guarantees nothing.
+
+``mixing_time_upper_numerical`` is the time at which the right-hand side of
+(*) reaches ``eps``, with each rate relaxed by ``eta * ||P_C||_2``, its
+first-order eigenvalue uncertainty: ``eta = ZERO_MODE_EPS_FACTOR * eps_mach *
+||L||_F`` is the #108 backward-error allowance and ``||P_C||_2`` the
+eigenvalue's condition number.
+
+A cluster's rate is relaxed by a further ``2 eta`` for its internal dynamics
+(issue #203, point 4). "Semisimple at the arithmetic's resolution" does not
+say that the members of ``C`` are one eigenvalue: they may be distinct ones
+closer than the round-off band, coupled inside the cluster. What the check
+measures is the cluster block ``T11`` of a Schur form, ``||T11 - mu I||_F <=
+eta`` with ``mu`` the mean of its diagonal
+(:class:`liouscope.numerics.projectors.ClusterProjector`). In that Schur
+basis ``e^{tL} P_C = diag(e^{t T11}, 0) P_C``, so
+
+    || e^{tL} P_C ||_2 <= e^{(Re(mu) + ||T11 - mu I||_2) t} * || P_C ||_2
+                       <= e^{(Re(mu) + eta) t} * || P_C ||_2
+
+for every ``t >= 0``, without assuming that ``T11`` is diagonalisable. A
+coupling ``c <= eta`` inside the cluster makes the propagator grow like ``(1 +
+c t) e^{Re(mu) t}``, and ``e^{eta t} >= 1 + c t`` pays for it. ``Re(mu)``
+lies within the band, ``<= eta``, of the largest real part among the reported
+members, which is the rate the bound starts from: ``2 eta`` in total. A simple
+eigenvalue has no internal dynamics and keeps the first-order allowance alone.
+
+The bound is ``inf`` -- no claim -- when a decaying cluster is defective or
 not resolved as semisimple, a factor is not finite, a relaxed rate is not negative,
 ``L_super`` is not ``d^2 x d^2``, or the caller supplied ``petermann_factor``
 (no eigenvectors are read then). The rates and norms are the operator's own,
 measured here, never a caller-supplied ``gap``.
 
-The inequality is proven; its evaluation is not an enclosure. Eigenvalues and
-projector norms come from LAPACK, and only the first-order eigenvalue error is
-allowed for, so a cluster that passes the semisimplicity check can still lie
-close to an exceptional point. The field is therefore called *numerical*: a
+"Defective" means: reported by the arithmetic as an unresolved cluster. A
+defective pair of the exact operator usually is not. ``?geev`` splits it by
+about ``sqrt(eps_mach ||L||)``, far outside the round-off band, into two
+simple eigenvalues with factors of order ``1/splitting``. The bound then stays
+finite and grows only logarithmically in those factors. Measured on a driven,
+damped qubit tuned through its exceptional point (``H = sigma_x (1 + delta) /
+8``, unit decay rate, ``eps = 1e-3``, lower bound 13.8): 14.8 at ``delta =
+1e-2``, 22.9 at ``1e-8``, 29.0 at ``1e-12`` and 34.6 at the exceptional point
+itself, where the worst state found is ``3e-5 eps`` away from the steady
+state (``tests/test_zhou.py::
+test_numerical_upper_holds_through_an_exceptional_point``). The huge weights
+pay for the ``t e^{lambda t}`` growth of the Jordan block as long as ``t`` is
+below the inverse splitting, and the allowance ``eta ||P_j||_2`` -- about a
+thousand splittings there -- withdraws the claim long before a rate is that
+slow. This is an argument about LAPACK's typical splitting, measured and not
+proven: at an exceptional point the value is an upper bound for an operator
+within round-off of ``L``, not an enclosure for ``L``.
+
+The inequality is proven; its evaluation is not an enclosure. Eigenvalues,
+eigenvectors and projector norms come from LAPACK, and only the first-order
+eigenvalue error is allowed for: the weights ``C_j`` and ``||P_C||_2`` carry
+the rounding of the eigenvectors they are computed from, unbounded here. The field is therefore called *numerical*: a
 proven bound, computed in floating point without an enclosure, its premise
 checked at the arithmetic's resolution, ``inf`` when that check fails. Among
 D24's bound field names, "certified" is kept for interval-arithmetic
 enclosures, which this is not.
 
-Zhou's per-mode ``C_j`` below could replace ``sqrt(d) ||P_C||_2`` for a simple
-eigenvalue and tighten the bound by up to ``ln(d)/gap``. It is not used here.
+No closed form of ``||P_C||_{1->1}`` is known for a cluster of rank two or
+more, so repeated eigenvalues keep the Schatten-2 weight.
+
+Unique or degenerate stationary state
+-------------------------------------
+
+``ZhouPredictorResult.stationary_unique`` says which reading of ``t_mix``
+above the record's times have (issue #203, point 2). It is ``True`` when
+exactly one eigenvalue lies in the audited zero set, ``False`` when several
+do, and ``None`` when the spectrum was not read (both ``gap`` and
+``petermann_factor`` supplied), the record is unconverged, or no eigenvalue is
+in the zero set (not a trace-preserving generator). A GKSL generator has no
+Jordan block at zero, so the count is the dimension of the stationary
+manifold, at the arithmetic's resolution: a decaying mode too slow to be
+separated from zero counts as stationary, exactly as it does for the gap.
 
 Relation to Zhou's Eq. (16)
 ---------------------------
@@ -172,6 +239,7 @@ bit-stable.
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Final
 
 import numpy as np
@@ -281,8 +349,10 @@ def compute_zhou_predictor(
         )
 
     # No eigenvectors, no projector norms: without the recomputation below the
-    # numerical upper bound makes no claim.
+    # numerical upper bound makes no claim, and without a spectrum nothing is
+    # known about the stationary manifold.
     numerical_upper = float("inf")
+    stationary_unique: bool | None = None
     if gap is None or petermann_factor is None:
         # Round-13 review: D24's recomputation must not retain a solver
         # failure that the spectral and Mpemba paths repair. On the stiff
@@ -354,6 +424,12 @@ def compute_zhou_predictor(
                 ),
             )
         eigvals_nz = eigvals[nonzero]
+        # Issue #203, point 2: the size of the audited zero set is the
+        # dimension of the stationary manifold (no Jordan block at zero for a
+        # GKSL generator). An empty zero set is no stationary state at all,
+        # which the flag does not describe.
+        zero_modes = int(nonzero.size - np.count_nonzero(nonzero))
+        stationary_unique = (zero_modes == 1) if zero_modes >= 1 else None
         if gap is None:
             gap = float(-np.max(np.real(eigvals_nz)))
         if petermann_factor is None:
@@ -378,7 +454,7 @@ def compute_zhou_predictor(
             K_vals = K_all[nonzero & np.isfinite(K_all)]
             petermann_factor = float(np.max(K_vals)) if K_vals.size else 1.0
             numerical_upper = _numerical_upper_bound(
-                L_super, eigvals, nonzero, K_all, clusters, epsilon
+                L_super, eigvals, nonzero, K_all, clusters, epsilon, vl, vr
             )
 
     if gap <= 0:
@@ -404,6 +480,7 @@ def compute_zhou_predictor(
         gap=float(gap),
         petermann_factor=float(petermann_factor),
         mixing_time_upper_numerical=numerical_upper,
+        stationary_unique=stationary_unique,
     )
 
 
@@ -414,41 +491,92 @@ def _numerical_upper_bound(
     factors: np.ndarray,
     clusters: list[tuple[np.ndarray, float]],
     epsilon: float,
+    left_vectors: np.ndarray,
+    right_vectors: np.ndarray,
 ) -> float:
-    """Smallest ``t`` with ``sqrt(d) sum_C ||P_C||_2 e^{r_C t} <= epsilon``.
+    """Smallest ``t`` with ``sum_C W_C e^{r_C t} <= epsilon``.
 
-    One term per decaying cluster ``C`` of D9's resolution: a cluster's
-    projector norm and the largest real part among its members, a simple
-    eigenvalue's ``sqrt(K)`` and its real part. Each rate is relaxed by
-    ``ZERO_MODE_EPS_FACTOR * eps_mach * ||L||_F * ||P_C||_2``, the first-order
-    uncertainty of the eigenvalue a backward error of the #108 allowance can
-    cause. ``inf`` -- no claim -- unless every term is finite with a negative
-    relaxed rate and ``L_super`` is ``d^2 x d^2``; see the module docstring.
+    One term per decaying cluster ``C`` of D9's resolution (module docstring,
+    "Numerical upper bound"):
+
+    * a cluster of two or more: weight ``sqrt(d) ||P_C||_2``, the largest real
+      part among its members, relaxed by ``eta (||P_C||_2 + 2)``;
+    * a simple eigenvalue: weight ``min(C_j, sqrt(d) sqrt(K_j))`` with Zhou's
+      trace-norm factor ``C_j``, its real part, relaxed by ``eta sqrt(K_j)``.
+
+    ``eta = ZERO_MODE_EPS_FACTOR * eps_mach * ||L||_F``. The ``||P||_2`` term
+    is the first-order uncertainty of the eigenvalue under a backward error of
+    the #108 allowance; the ``2 eta`` of a cluster covers its internal
+    dynamics. ``inf`` -- no claim -- unless every term is finite with a
+    negative relaxed rate and ``L_super`` is ``d^2 x d^2``.
     """
     n = int(L_super.shape[0])
     d = math.isqrt(n)
     if d * d != n or not (np.isfinite(epsilon) and epsilon > 0.0):
         return float("inf")
+    sqrt_d = math.sqrt(d)
     in_cluster = np.zeros(n, dtype=bool)
-    norms: list[float] = []
+    weights: list[float] = []  # W_C >= ||P_C||_{1->1}
+    conditions: list[float] = []  # ||P_C||_2, the eigenvalue's condition number
+    internal: list[float] = []  # multiples of eta for the cluster's own dynamics
     rates: list[float] = []
     for members, norm in clusters:
         in_cluster[members] = True
-        norms.append(float(norm))
+        weights.append(sqrt_d * float(norm))
+        conditions.append(float(norm))
+        internal.append(2.0)
         rates.append(float(np.max(eigvals[members].real)))
     for j in np.flatnonzero(np.asarray(nonzero, dtype=bool) & ~in_cluster):
-        norms.append(math.sqrt(float(factors[j])))
+        condition = math.sqrt(float(factors[j]))
+        schatten_2 = sqrt_d * condition
+        trace_norm = _trace_norm_factor(left_vectors[:, j], right_vectors[:, j], d)
+        # ``C_j <= sqrt(d) sqrt(K_j)`` in exact arithmetic. ``min`` keeps the
+        # proven Schatten-2 weight where rounding or a non-finite value says
+        # otherwise (a NaN comparison is false).
+        weights.append(trace_norm if trace_norm < schatten_2 else schatten_2)
+        conditions.append(condition)
+        internal.append(0.0)
         rates.append(float(eigvals[j].real))
-    weight = np.asarray(norms, dtype=float)
-    if weight.size == 0 or not np.all(np.isfinite(weight)):
+    weight = np.asarray(weights, dtype=float)
+    condition_number = np.asarray(conditions, dtype=float)
+    if (
+        weight.size == 0
+        or not np.all(np.isfinite(weight))
+        or not np.all(np.isfinite(condition_number))
+        or not np.all(weight > 0.0)
+    ):
         return float("inf")
     eps_mach = float(np.finfo(float).eps)
-    rate = np.asarray(rates, dtype=float) + (
-        ZERO_MODE_EPS_FACTOR * eps_mach * rate_scale(L_super) * weight
+    eta = ZERO_MODE_EPS_FACTOR * eps_mach * rate_scale(L_super)
+    rate = np.asarray(rates, dtype=float) + eta * (
+        condition_number + np.asarray(internal, dtype=float)
     )
     if not np.all(rate < 0.0):
         return float("inf")
-    return _first_time_below(np.log(weight), rate, 0.5 * math.log(d) - math.log(epsilon))
+    return _first_time_below(np.log(weight), rate, -math.log(epsilon))
+
+
+def _trace_norm_factor(left: np.ndarray, right: np.ndarray, d: int) -> float:
+    """Zhou's ``C_j = ||rho_j||_1 ||sigma_j||_op`` for one simple eigenvalue.
+
+    ``rho_j`` and ``sigma_j`` are the ``d x d`` matrices of the right and left
+    eigenvectors, and the product is divided by ``|<l_j, r_j>|`` for the
+    duality normalisation ``tr(sigma_j^H rho_j) = 1`` (paper Eq. 12). Both
+    norms are invariant under transposition, so the value does not depend on
+    the vectorisation convention (row- or column-stacking). ``inf`` when the
+    overlap vanishes or a singular value is not finite: the caller then keeps
+    the Schatten-2 weight, or makes no claim.
+    """
+    overlap = abs(complex(np.vdot(left, right)))
+    if not (math.isfinite(overlap) and overlap > 0.0):
+        return float("inf")
+    try:
+        rho = np.linalg.svd(np.reshape(right, (d, d)), compute_uv=False)
+        sigma = np.linalg.svd(np.reshape(left, (d, d)), compute_uv=False)
+    except np.linalg.LinAlgError:
+        return float("inf")
+    value = float(np.sum(rho)) * float(sigma[0]) / overlap
+    return value if math.isfinite(value) else float("inf")
 
 
 def _first_time_below(log_weight: np.ndarray, rate: np.ndarray, offset: float) -> float:
@@ -489,13 +617,15 @@ def _first_time_below(log_weight: np.ndarray, rate: np.ndarray, offset: float) -
     return hi
 
 
-def mixing_time_upper_bound(result: ZhouPredictorResult, eps: float | None = None) -> float:
+def rescale_mixing_time_predictor(
+    result: ZhouPredictorResult, eps: float | None = None
+) -> float:
     """Return the predictor ``mixing_time_predictor``, optionally rescaled to ``eps``.
 
-    The name predates finding 2026-12-04: the value is the Zhou-type
-    predictor, which is **not** an upper bound on the mixing time (see the
-    module docstring). The proven bound ``mixing_time_upper_numerical`` has no
-    closed-form rescaling -- recompute it with :func:`compute_zhou_predictor`.
+    The value is the Zhou-type predictor, which is **not** an upper bound on
+    the mixing time (see the module docstring). The proven bound
+    ``mixing_time_upper_numerical`` has no closed-form rescaling -- recompute
+    it with :func:`compute_zhou_predictor`.
 
     Allows reusing one predictor across multiple accuracy targets without
     re-diagonalising. Uses the stored gap to apply the analytic correction
@@ -513,9 +643,27 @@ def mixing_time_upper_bound(result: ZhouPredictorResult, eps: float | None = Non
     return float(result.mixing_time_predictor + np.log(result.epsilon / eps) / result.gap)
 
 
+def mixing_time_upper_bound(result: ZhouPredictorResult, eps: float | None = None) -> float:
+    """Deprecated alias of :func:`rescale_mixing_time_predictor` (same value).
+
+    The name promised an upper bound; the value is the Zhou-type predictor,
+    which is none (finding 2026-12-04, issue #203). Calling it warns. For a
+    proven upper bound read ``ZhouPredictorResult.mixing_time_upper_numerical``.
+    """
+    warnings.warn(
+        "mixing_time_upper_bound() is deprecated: it returns a predictor, not "
+        "an upper bound. Use rescale_mixing_time_predictor() (same value), or "
+        "ZhouPredictorResult.mixing_time_upper_numerical for a proven upper bound.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return rescale_mixing_time_predictor(result, eps)
+
+
 __all__ = [
     "CLAIM_REFERENCE",
     "CLAIM_STATUS",
     "compute_zhou_predictor",
     "mixing_time_upper_bound",
+    "rescale_mixing_time_predictor",
 ]
