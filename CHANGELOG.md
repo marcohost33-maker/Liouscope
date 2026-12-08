@@ -55,6 +55,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     1, and the AICc gaps of M0, M1, M3a and M3b change. In the two curves
     measured this moved the tied set of the rounding-level curve, not the
     selected model.
+- **The solver-error continuation no longer depends on the time unit (PR #193
+  review, `relaxation.py:1195`; `claim_status: pending`).**
+  `_attainable_residual_norm` handed SciPy the rates in the caller's time
+  unit; its `xtol` test and finite-difference steps read the parameter vector
+  itself, which `x_scale="jac"` does not change. Measured on `0.04 exp(-t)`
+  plus white noise of 20 u, fits held fixed, times x 1e12: the attainable M0
+  residual rose from 2.39e-14 to 1.32e-12 and the selection turned from M0
+  into INDETERMINATE. The continuation now also divides the times by the
+  power of two nearest the window and multiplies the rate-valued parameters
+  by it (`_RATE_PARAMS`): bit-identical under powers of two, the same
+  selection at x 1e-6, 1e6 and 1e12
+  (`tests/test_pr193_continuation_time_unit.py`). **Not changed, measured:**
+  the main fit (`fitting/gls.py`) still runs M0, M1, M3a and M3b with
+  `x_scale="jac"` in the caller's time unit; refitting that curve at
+  x 1e12 moves M1 (logL 2591 -> 2238) and the end-to-end selection from M1 to
+  M0. M2 already runs in its characteristic scale and is unit-free end to end.
+- **M2 is identified only on four distinct sample times (PR #193 review,
+  `relaxation.py:829`; `claim_status: pending`).** On two or three samples
+  the SVD returns two or three singular values, all of them positive, and the
+  gate read `sv[-1] > 0` as rank four: `linspace(0, 1, 3)` with
+  `[1, .5, .5, 3]` was "identified" and the fitted curve exported
+  `identifiable=True`. `_m2_identification` now refuses a grid with fewer
+  distinct times than parameters, repeated times counted once
+  (`tests/test_pr193_m2_sample_count.py`).
 - **The default relaxation window reads the resolved gap (PR #193 x PR #197,
   007acc2 integration review 2026-11-23; `claim_status: pending`).** #193
   scales the default window to `horizon / gap` for every `gap > 0`, so a
