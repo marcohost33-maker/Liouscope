@@ -107,7 +107,7 @@ def _select_with_bands(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("c", [1.0e-170, 1.0, 1.0e90])
+@pytest.mark.parametrize("c", [1.0e-170, 1.0e-150, 1.0, 1.0e90])
 def test_two_rate_curve_selects_m2_in_every_amplitude_unit(c: float) -> None:
     """Codex P2: at 1e-170 the raw norm underflowed and M0 was selected."""
     y = _two_rate()
