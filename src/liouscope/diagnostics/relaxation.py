@@ -743,7 +743,9 @@ def _m2_identification(t: np.ndarray, params: np.ndarray) -> tuple[bool, str]:
     first grid step and only explains the point ``t = 0``. Convergence of the
     optimiser says nothing about that; this does. M2 is identified only if
 
-    1. all four parameters are finite;
+    1. all four parameters are finite and the grid has at least four
+       distinct sample times, one per parameter (below that the Jacobian
+       cannot have rank four);
     2. both rates lie in the window the grid can identify,
        ``ALPHA_SEED_FLOOR_FRAC / T <= beta <= _M2_MAX_RATE_STEPS / dt_0``.
        The lower end is the rate that decays by ~0.5 % over the whole window
@@ -775,6 +777,21 @@ def _m2_identification(t: np.ndarray, params: np.ndarray) -> tuple[bool, str]:
     positive = steps[steps > 0.0]
     if not (np.isfinite(span) and span > 0.0 and positive.size):
         return False, "grid has no positive span"
+    # PR #193 review (relaxation.py:829): four parameters need four DISTINCT
+    # sample times. The Jacobian has one row per sample, so on two or three
+    # (or on more samples at only three distinct times) its rank is below four
+    # and the parameters have a nullspace -- whatever the singular values the
+    # SVD below returns. With two or three rows it returns only two or three,
+    # all of them can be positive, and ``sv[-1] > 0`` certified an
+    # underdetermined fit (measured: ``linspace(0, 1, 3)``, ``[1, .5, .5, 3]``
+    # -> ``(True, "")``). Counted from the sorted grid: one plus the number of
+    # strictly positive steps.
+    distinct = 1 + int(positive.size)
+    if distinct < p.size:
+        return False, (
+            f"grid has {distinct} distinct time points, fewer than the "
+            f"{p.size} M2 parameters"
+        )
     dt0 = float(positive[0])
     lo = ALPHA_SEED_FLOOR_FRAC / span
     hi = _M2_MAX_RATE_STEPS / dt0
@@ -1003,6 +1020,20 @@ _AMPLITUDE_PARAMS: dict[Callable[[np.ndarray, np.ndarray], np.ndarray], tuple[bo
     M3a: (True, True, False),
     M3b: (True, False, False, False),
 }
+# Which parameters carry the INVERSE time unit (PR #193 review,
+# relaxation.py:1195). Every model is invariant under ``t -> t / c`` together
+# with ``D'_c p``, ``model(t / c, D'_c p) = model(t, p)``, where ``D'_c``
+# multiplies the flagged entries by ``c``: the decay rates and M3b's
+# ``omega`` are rates, M3a's ``B`` is an amplitude per time (it is flagged in
+# both tables), M3b's phase ``phi`` is dimensionless.
+# ``tests/test_pr193_continuation_time_unit.py`` checks the invariance.
+_RATE_PARAMS: dict[Callable[[np.ndarray, np.ndarray], np.ndarray], tuple[bool, ...]] = {
+    M0: (False, True),
+    M1: (False, True, False),
+    M2: (False, True, False, True),
+    M3a: (False, True, True),
+    M3b: (False, True, True, False),
+}
 # Evaluation budget of the continued optimisation in
 # ``_attainable_residual_norm``. A latency guard, not a statistical choice:
 # measured on V1, V3 and V5 (both curves) the continuation used 2 to 49
@@ -1164,24 +1195,50 @@ def _attainable_residual_norm(
     after one step at large ones. Norms are taken with
     :func:`~liouscope.numerics.norms.scaled_euclidean_norm` and returned in
     the caller's units by an exact ``ldexp``. A model not in the table is
-    continued unscaled, as before."""
+    continued unscaled, as before.
+
+    Time-unit invariant (PR #193 review, relaxation.py:1195), by the same
+    construction in the other unit: the times are divided by ``2**s``, the
+    power of two nearest the finite window ``max t - min t``, and the
+    parameters flagged in ``_RATE_PARAMS`` multiplied by it, so every rate is
+    handed to SciPy in units of the inverse window. ``x_scale="jac"`` alone
+    does not do this: SciPy's ``xtol`` test and finite-difference steps read
+    the parameter vector itself (``max(1, |x|)``), and a rate of ~1e-12 next
+    to an O(1) amplitude was measured to stop the continuation early -- on
+    ``0.04 exp(-t)`` plus noise of 20 u, times x 1e12 raised the attainable
+    M0 residual from 2.39e-14 to 1.32e-12 and turned the selection from M0
+    into INDETERMINATE. The whitening is applied to the residual vector and
+    keeps the caller's grid; the model values in the scaled coordinates are
+    ``2**-e`` times those in the caller's units, bit for bit, whenever the
+    scaled values stay normal floats. A model not in the table keeps the
+    caller's time unit."""
     p0 = np.asarray(params, dtype=float)
     y = np.asarray(y, dtype=float)
+    t = np.asarray(t, dtype=float)
     amplitude = _AMPLITUDE_PARAMS.get(model)
+    rate = _RATE_PARAMS.get(model)
     peak = _finite_abs_max(y)
     exponent = 0
-    unit_params = p0.copy()
+    shift = np.zeros(p0.shape, dtype=int)
     if amplitude is not None and len(amplitude) == p0.size and peak > 0.0:
         exponent = int(np.frexp(peak)[1])
-        mask = np.asarray(amplitude, dtype=bool)
-        with np.errstate(over="ignore", under="ignore"):
-            unit_params[mask] = np.ldexp(p0[mask], -exponent)
-    with np.errstate(under="ignore"):
+        shift[np.asarray(amplitude, dtype=bool)] -= exponent
+    t_exponent = 0
+    finite_t = t[np.isfinite(t)]
+    span = float(np.max(finite_t) - np.min(finite_t)) if finite_t.size else 0.0
+    if rate is not None and len(rate) == p0.size and np.isfinite(span) and span > 0.0:
+        t_exponent = int(np.frexp(span)[1])
+        shift[np.asarray(rate, dtype=bool)] += t_exponent
+    with np.errstate(over="ignore", under="ignore"):
+        # One ``ldexp`` per parameter: M3a's ``B`` (amplitude per time) gets
+        # ``s - e`` in a single exact step, never two roundings.
+        unit_params = np.ldexp(p0, shift)
         y_unit = np.ldexp(y, -exponent)
+        t_unit = np.ldexp(t, -t_exponent)
 
     def w_residual(p: np.ndarray) -> np.ndarray:
         with np.errstate(all="ignore"):
-            return np.asarray(whiten(y_unit - model(t, p)), dtype=float)
+            return np.asarray(whiten(y_unit - model(t_unit, p)), dtype=float)
 
     current = scaled_euclidean_norm(w_residual(unit_params))
     if not (np.all(np.isfinite(unit_params)) and np.isfinite(current)):
