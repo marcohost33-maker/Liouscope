@@ -197,7 +197,11 @@ def test_non_finite_time_sample_takes_the_window_from_the_finite_ones(
     the finite samples, so a power-of-two time unit still gives the same
     float. (What the model makes of the bad sample is the model's business:
     ``exp(-inf) = 0`` and the clamp keep the residual finite.) Fitted M0 with
-    its AR(1) whitening, so that the continuation actually moves."""
+    its AR(1) whitening, so that the continuation actually moves. Only the
+    ``inf`` case discriminates a window read from all samples
+    (DK-20261208T193514-0b444789874f): at ``nan`` the clamped model value
+    (1e100) dominates the norm whichever way the continuation runs, so that
+    case pins finiteness and equality, not the scaling."""
     y, fits = floor_fits
     fr = fits["M0"]
     t_bad = _T.copy()
