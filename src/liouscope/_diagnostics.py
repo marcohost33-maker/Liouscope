@@ -19,6 +19,7 @@ from .ensemble import EnsembleEvidence, reject_legacy_ensemble_confirmation
 from .io.manifest import build_manifest, compute_input_hash
 from .io.seed import RNGLike, SeedLike, derive_seed
 from .numerics.linalg import require_finite_square_2d
+from .numerics.scale import resolved_gap_or_gapless
 
 _VALID_SOLVER_PATHS = {"dense", "sparse_arpack"}
 
@@ -68,7 +69,20 @@ def diagnose(
     rho_steady_state
         Optional pre-computed steady state.
     t_grid
-        Time grid for the relaxation layer.
+        Time grid for the relaxation layer. When omitted the window is derived
+        from the system's own slowest relaxation time — ``[0, 10 / Delta]``
+        with ``Delta`` the D1 gap, sampled uniformly at 80 points (see
+        :func:`liouscope.diagnostics.relaxation.default_relaxation_grid`). The
+        default is therefore invariant under a pure change of rate units
+        ``L -> cL``; an absolute default would make every fitted rate, the AICc
+        model choice and the reported A-class depend on the caller's unit of
+        time. When the spectrum is spread too widely for one uniform grid to
+        resolve both ends (beyond roughly eightfold), the window becomes
+        two-scale and the residual model switches from AR(1) to CAR(1) with it.
+        Which window was used is recorded on
+        ``report.relaxation.t_grid_source`` (``"caller"`` / ``"gap_scaled"`` /
+        ``"gap_scaled_multiscale"`` / ``"legacy_fixed"``), ``.t_grid_span``,
+        ``.t_grid`` and ``.residual_model``.
     include_mpemba
         Compute D19/D20.
     bootstrap_B
@@ -155,17 +169,6 @@ def diagnose(
         rho_initial = np.eye(d, dtype=complex) / d
 
     spectral = compute_spectral_layer(L_super, rho_steady_state)
-    nonnorm = compute_nonnormality_layer(L_super)
-    resolvent = compute_resolvent_layer(L_super)
-    relaxation = compute_relaxation_layer(
-        L_super,
-        rho_initial=rho_initial,
-        rho_steady_state=rho_steady_state,
-        t_grid=t_grid,
-        bootstrap_B=bootstrap_B,
-        seed=resolved_seed,
-    )
-    transient = compute_transient_layer(L_super, spectral.gap)
     # ROUND-23 REVIEW (PR #121). The certificate's verdict has to travel with
     # the spectrum it describes. ``spectral.eigenvalues`` were passed on
     # unconditionally, so on an applicable-but-unresolved certificate D16 was
@@ -183,6 +186,45 @@ def diagnose(
     _spectrum_resolved = _cert is None or not (
         bool(_cert["applicable"]) and not bool(_cert["resolved"])
     )
+    nonnorm = compute_nonnormality_layer(L_super)
+    resolvent = compute_resolvent_layer(L_super)
+    relaxation = compute_relaxation_layer(
+        L_super,
+        rho_initial=rho_initial,
+        rho_steady_state=rho_steady_state,
+        t_grid=t_grid,
+        # D1 is already computed above; forwarding it keeps the DEFAULT
+        # relaxation window tied to the system's own relaxation time instead of
+        # an absolute one (see relaxation.default_relaxation_grid). Without
+        # this, a pure change of rate units L -> cL moved beta_D by >20% and
+        # changed the reported A-class, on identical physics.
+        #
+        # PR #193 x PR #197 (issue #101 addendum): an unresolved gap is the
+        # gapless case, whatever its sign. A positive round-off gap (1e-18 ..
+        # 1e-14) would otherwise set a window of horizon / gap ~ 1e15..1e19
+        # time units and fit a "rate" of the same size; a negative one of the
+        # same magnitude takes the legacy window. Same rule and same cutoff as
+        # the transient layer and D17 below.
+        gap=resolved_gap_or_gapless(spectral.gap, spectral.zero_cutoff),
+        # ROUND-21 REVIEW (PR #127). The certified spectrum travels with the
+        # gap: the fast decay scale and the resolution guard read
+        # ``spectral.eigenvalues`` instead of re-solving ``L_super`` with a
+        # bare ``np.linalg.eigvals``, which could repeat a primary-driver
+        # failure the spectral layer had just repaired and, where it did not
+        # fail, would read rates off a spectrum D1 was not certified on.
+        # PR #154 review: the same certificate verdict gates the forwarding.
+        # An unresolved candidate spectrum is not handed over, and the layer
+        # is told so, so it neither re-solves nor names a missed mode from it.
+        eigenvalues=spectral.eigenvalues if _spectrum_resolved else None,
+        spectrum_resolved=_spectrum_resolved,
+        bootstrap_B=bootstrap_B,
+        seed=resolved_seed,
+    )
+    # The spectral layer's own resolution travels with the gap: a round-off
+    # gap must not set the D14 time window or D15 (issue #101 addendum).
+    transient = compute_transient_layer(
+        L_super, spectral.gap, gap_resolution=spectral.zero_cutoff
+    )
     lep = compute_lep_layer(
         L_super,
         spectral.eigenvalues,
@@ -191,6 +233,9 @@ def diagnose(
         rho_steady_state=rho_steady_state,
         seed=resolved_seed,
         spectral_resolved=_spectrum_resolved,
+        # Same resolution as the transient layer above: D17 must not read a
+        # round-off gap as a rate (PR #197, finding L197-NR-01).
+        gap_resolution=spectral.zero_cutoff,
     )
     mpemba: MpembaResult | None = None
     if include_mpemba:
