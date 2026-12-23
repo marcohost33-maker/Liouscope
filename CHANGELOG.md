@@ -6,6 +6,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Exclusion certificates for relaxation curves** (opt-in, `claim_status:
+  pending`). `diagnose()`, the classifier, the manifest and all existing numbers
+  are unchanged.
+  - `fitting.assess_nonnegative_mixture`: proves that no non-negative exponential
+    mixture (any number of terms, plus a constant) lies within the stated error
+    bounds, or returns an explicit mixture that does, or says `UNRESOLVED`. The
+    evidence is a separating integer vector, proposed by a linear program and
+    accepted only by a checker in rational and outward-rounded decimal
+    arithmetic. `error_inflation` is a proven lower bound on how much larger the
+    error bars would have to be. Irregular grids are supported.
+  - `fitting.assess_hankel_sign`: the sign of
+    `(y0-y1)(y2-y3) - (y1-y2)^2` on equidistant samples. Positive excludes M0,
+    M1, M3a and M3b, negative excludes M0, M1 and every non-negative mixture,
+    both on one curve exclude the whole hierarchy; each statement includes an
+    arbitrary constant offset. With exactly equal time steps it holds for every
+    parameter value. With steps that are equal only up to rounding the error
+    bounds are widened, and `slope_limit` states up to which steepness M2, M3a and
+    M3b are excluded.
+  - Input that a double cannot hold exactly (integers beyond `2**53`, complex,
+    `longdouble` with extra digits, masked arrays) is refused instead of rounded.
+  - `numerics.detailed_balance`: `kms_overlap` and `kms_chi_squared`, the two
+    curves that must be non-negative mixtures under KMS detailed balance, and
+    `kms_detailed_balance_defect` for a known generator.
+  - **What it shows about D6.** Relative entropy is non-linear in the state. A
+    thermal two-level system with one relevant rate and exact detailed balance
+    has D6 curves on which M0, M1, M2, M3a and M3b are all excluded at a relative
+    error of `1e-8`. An `aicc_model` of M2 on that curve does not indicate two
+    Liouvillian modes.
+  - **Control family N6 for the F5 calibration (issue #101).**
+    `benchmarks/issue101_reversible_negative_control.py` draws generators with
+    detailed balance, for which slower-than-gap relaxation is excluded by theorem
+    in the KMS norm. On 24 systems of the calibration split A10/F5 is assigned to
+    0 at rate factors up to 0.1, to 17 at 1 and to 22 from 10 upwards. This is a
+    measurement; no threshold is changed and no holdout system was evaluated. On
+    the whole family the reported KMS gap D2b equals D1, which rules out
+    slower-than-gap decay in the KMS norm for any generator and has no unit; it is
+    recorded as a candidate rule for the study. See
+    `docs/explanation/f5-reversible-control-family.md`.
+  - How-to: `docs/how-to/relaxation-shape-certificates.md`.
+
 ### Changed
 - **D24: the numerical upper bound uses Zhou's `C_j` for simple eigenvalues and
   pays for a cluster's internal dynamics (issue #203, points 3 and 4).**

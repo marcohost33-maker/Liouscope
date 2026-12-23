@@ -212,7 +212,8 @@ src/liouscope/
   core/             Hamiltonians, jump operators, lattices, Lindblad superoperators
   diagnostics/      Six layers (spectral, nonnormality, relaxation, transient,
                     uncertainty, classification, mpemba, lep, resolvent)
-  fitting/          GLS+AR(1), BC/BCa bootstrap intervals, AICc model selection
+  fitting/          GLS+AR(1), BC/BCa bootstrap intervals, AICc model selection,
+                    opt-in exclusion certificates for relaxation curves
   io/               Run-manifest export, seed control
   sparse/           Low-level ARPACK shift-invert helpers (not yet wired into diagnose())
   _zhou.py          Zhou universal mixing-time predictor (opt-in, D24)
