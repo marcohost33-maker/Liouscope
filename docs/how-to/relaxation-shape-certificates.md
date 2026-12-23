@@ -94,42 +94,71 @@ time while the values are still integers.
 A third party can re-check a certificate from the samples alone with
 `verify_mixture_exclusion`, `verify_mixture_witness` or `verify_hankel_witness`.
 
-## From the curve to detailed balance
+## From the curve to the generator
 
-For a generator with KMS detailed balance (GNS detailed balance is a special
-case) two curves *must* be non-negative mixtures:
+Two curves of a trajectory are restricted by the symmetry of the generator. The
+chi-squared curve is the one to start with, because a Hamiltonian does not disturb
+it:
 
 ```python
 from liouscope import build_liouvillian, steady_state
-from liouscope.numerics.detailed_balance import kms_overlap
+from liouscope.numerics.detailed_balance import kms_chi_squared, kms_overlap
 from liouscope.numerics.propagation import propagate_trajectory
+
+
+def states_of(generator, start):
+    columns = propagate_trajectory(generator, start.reshape(-1, order="F"), t).states
+    return columns.reshape(t.size, 2, 2).swapaxes(1, 2)   # column stacking
+
 
 lower = np.array([[0, 1], [0, 0]], dtype=complex)
 drive = 0.2 * np.array([[0, 1], [1, 0]], dtype=complex)
-L = build_liouvillian(drive, [lower, lower.conj().T], [1.3, 0.3])
-sigma = steady_state(L)
+driven = build_liouvillian(drive, [lower, lower.conj().T], [1.3, 0.3])
+sigma = steady_state(driven)
 
-rho0 = np.diag([0.02, 0.98]).astype(complex)
-columns = propagate_trajectory(L, rho0.reshape(-1, order="F"), t).states
-states = columns.reshape(t.size, 2, 2).swapaxes(1, 2)   # column stacking
-
-curve = kms_overlap(states, sigma)
+curve = kms_chi_squared(states_of(driven, np.diag([0.02, 0.98]) + 0j), sigma)
 print(assess_nonnegative_mixture(t, curve, err=1e-6).status)   # EXCLUDED
 ```
 
-`EXCLUDED` here proves that the drive breaks detailed balance. Which curve
-supports which conclusion:
+`EXCLUDED` here proves that this is not a two-level system in contact with one
+bath: no thermal generator, with or without its own Hamiltonian, produces this
+curve.
 
-| Curve | Mixture under detailed balance? | Rates in the curve |
+The overlap curve is more sensitive and says less. A thermal two-level system with a
+level splitting is in perfect equilibrium, and its overlap is excluded all the same,
+because its coherence rotates:
+
+```python
+splitting = 0.75 * np.diag([1.0, -1.0])
+thermal = build_liouvillian(splitting, [lower, lower.conj().T], [1.3, 0.3])
+sigma = steady_state(thermal)
+start = sigma + 0.3 * (lower + lower.conj().T)   # a state: 0.3**2 < p0 * p1
+states = states_of(thermal, start)
+
+for curve in (kms_overlap(states, sigma), kms_chi_squared(states, sigma)):
+    print(assess_nonnegative_mixture(t, curve, err=1e-6).status)
+# EXCLUDED      the generator is not self-adjoint: here, its Hamiltonian
+# COMPATIBLE    nothing speaks against a thermal generator
+```
+
+| Curve | Must be a mixture if the generator is | `EXCLUDED` proves |
 |---|---|---|
-| `kms_overlap` | yes | the decay rates of the generator |
-| `kms_chi_squared` | yes, but blind to pure rotation | twice the decay rates |
-| relative entropy (D6) | **no** | a series of multiples and sums of the rates |
-| trace distance | **no** | the decay rates, with kinks where an eigenvalue changes sign |
+| `kms_chi_squared` | KMS normal: thermal, own Hamiltonian allowed | not KMS normal |
+| `kms_overlap` | KMS symmetric: thermal, no Hamiltonian | not KMS symmetric |
+| relative entropy (D6) | no such condition | nothing about the generator |
+| trace distance | no such condition | nothing about the generator |
+
+The overlap decays at the rates of the generator, chi-squared at twice those rates.
+
+"Detailed balance" is avoided in this table on purpose. In its usual definition
+(Alicki; Frigerio, Gorini, Kossakowski and Verri) it allows a Hamiltonian that
+commutes with the steady state. It then implies neither property in general:
+resonantly driven dephasing satisfies it with `sigma = I/2`, and even its chi-squared
+curve is excluded.
 
 The last two rows matter for reading `aicc_model`, which is selected on the
-relative-entropy curve. A thermal two-level system has one relevant decay rate
-and exact detailed balance, yet its D6 curve can exclude the entire hierarchy
+relative-entropy curve. A thermal two-level system without a Hamiltonian is KMS
+symmetric and has one relevant decay rate, yet its D6 curve can exclude the entire hierarchy
 M0-M3b. An M2 winner on that curve is an approximation of a power series, not
 evidence for two Liouvillian modes. `tests/test_detailed_balance.py` contains
 the example.
@@ -137,21 +166,27 @@ the example.
 If the generator itself is known, test it directly:
 
 ```python
-from liouscope.numerics.detailed_balance import kms_detailed_balance_defect
+from liouscope.numerics.detailed_balance import (
+    kms_detailed_balance_defect,
+    kms_normality_defect,
+)
 
-print(kms_detailed_balance_defect(L, sigma))   # 0 for detailed balance, here about 0.26
+sigma_driven = steady_state(driven)
+print(kms_detailed_balance_defect(thermal, sigma))      # 0 for KMS symmetric, here about 0.74
+print(kms_normality_defect(thermal, sigma))             # 0 for KMS normal, here at rounding level
+print(kms_normality_defect(driven, sigma_driven))       # about 0.13
 ```
 
 ## Limits
 
 - Every statement is conditional on `err`. Correlated noise needs a joint bound
   that accounts for the correlation.
-- The conclusions are one-sided. Broken detailed balance can produce perfectly
-  mixture-shaped curves.
+- The conclusions are one-sided. A generator without any symmetry can produce
+  perfectly mixture-shaped curves.
 - `kms_*` need a full-rank steady state and raise otherwise.
 - The tests see the sampled window only.
-- Detailed balance forbids slower-than-gap relaxation in the KMS norm, not in
-  trace distance; see {doc}`../explanation/f5-reversible-control-family`.
+- KMS symmetry and normality forbid slower-than-gap relaxation in the KMS norm, not
+  in trace distance. There the lag can grow with the system size; see {doc}`../explanation/f5-reversible-control-family`.
 
 Background: complete monotonicity is Bernstein's characterisation of Laplace
 transforms of positive measures. The same constraint is used statistically for

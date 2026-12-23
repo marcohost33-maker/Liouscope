@@ -27,25 +27,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     M3b are excluded.
   - Input that a double cannot hold exactly (integers beyond `2**53`, complex,
     `longdouble` with extra digits, masked arrays) is refused instead of rounded.
-  - `numerics.detailed_balance`: `kms_overlap` and `kms_chi_squared`, the two
-    curves that must be non-negative mixtures under KMS detailed balance, and
-    `kms_detailed_balance_defect` for a known generator.
+  - `numerics.detailed_balance`: `kms_chi_squared` must be a non-negative mixture for
+    a KMS normal generator (thermal, own Hamiltonian allowed), `kms_overlap` for a KMS
+    symmetric one (no Hamiltonian). `kms_normality_defect` and
+    `kms_detailed_balance_defect` test a known generator for the two properties.
   - **What it shows about D6.** Relative entropy is non-linear in the state. A
-    thermal two-level system with one relevant rate and exact detailed balance
-    has D6 curves on which M0, M1, M2, M3a and M3b are all excluded at a relative
+    thermal two-level system with one relevant rate and no Hamiltonian has D6
+    curves on which M0, M1, M2, M3a and M3b are all excluded at a relative
     error of `1e-8`. An `aicc_model` of M2 on that curve does not indicate two
     Liouvillian modes.
   - **Control family N6 for the F5 calibration (issue #101).**
-    `benchmarks/issue101_reversible_negative_control.py` draws generators with
-    detailed balance, for which slower-than-gap relaxation is excluded by theorem
-    in the KMS norm. On 24 systems of the calibration split A10/F5 is assigned to
-    0 at rate factors up to 0.1, to 17 at 1 and to 22 from 10 upwards. This is a
-    measurement; no threshold is changed and no holdout system was evaluated. On
-    the whole family the reported KMS gap D2b equals D1, which rules out
-    slower-than-gap decay in the KMS norm for any generator and has no unit; it is
-    recorded as a candidate rule for the study. See
+    `benchmarks/issue101_reversible_negative_control.py` draws KMS symmetric
+    generators with populations of order one. On 24 systems of the calibration split
+    A10/F5 is assigned to 0 at rate factors up to 0.1, to 17 at 1 and to 22 from 10
+    upwards, although no initial state was found that lags behind the gap. This is a
+    measurement; no threshold is changed and no holdout system was evaluated. `D2b =
+    D1` holds on the whole family but is no veto against F5: it also holds for biased
+    hopping chains, whose lag grows with their length, and for the anchor suite's
+    directional ladder. See
     `docs/explanation/f5-reversible-control-family.md`.
   - How-to: `docs/how-to/relaxation-shape-certificates.md`.
+  - Two statements of the first version (#208, never released) are corrected: an
+    excluded overlap was read as broken detailed balance, which is wrong for a thermal
+    system with a Hamiltonian; and `D2b = D1` was suggested as a veto against F5.
 
 ### Changed
 - **D24: the numerical upper bound uses Zhou's `C_j` for simple eigenvalues and
