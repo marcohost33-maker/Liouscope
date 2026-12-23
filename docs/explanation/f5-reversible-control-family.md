@@ -124,15 +124,13 @@ option to do so.
 
 ## Connecting it to the preregistration
 
-The preregistration and its harness are not part of this change. When the family is
-adopted there:
+N6 is registered in {doc}`f5-calibration-preregistration` (deviations log, entry 3)
+and runs in the rate-unit census, which calls `reversible_generator(index)` and keeps
+the random stream. Two steps remain, both in the study and not here:
 
-1. add N6 to the family table and record the addition in the deviations log, with
-   this page as the reason and *before* the rule is frozen;
-2. settle the label of the directional ladder first. A KMS symmetric system is
-   labelled positive there and negative here. Both can be right, but only if the label
-   refers to the lag and its growth with the system size, not to the symmetry;
-3. let the harness call `reversible_generator(index)` and keep the random stream;
-4. evaluate at least 60 holdout systems, once, after the freeze. Zero false labels
+1. The physics review settles the labels. A KMS symmetric system is labelled positive
+   there (P1) and negative here. Both can be right, but only if the label refers to the
+   lag and its growth with the system size, not to the symmetry.
+2. At least 60 holdout systems are evaluated, once, after the freeze. Zero false labels
    on 60 systems bound the true rate by 4.9 % (exact one-sided 95 % limit,
    `1 - 0.05^(1/60)`).

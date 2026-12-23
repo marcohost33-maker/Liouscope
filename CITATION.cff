@@ -443,6 +443,15 @@ abstract: >-
 # 298, 523 (2010), doi 10.1007/s00220-010-1011-1; Berg and Song, Ann. Statist.
 # 51, 2440 (2023), doi 10.1214/23-AOS2335; Temme et al., J. Math. Phys. 51,
 # 122201 (2010), arXiv:1005.2358. MANIFEST_SCHEMA is unchanged.
+# Also pending for the next cut (issue #101, claim_status: pending): the control
+# families and the calibration baseline of the F5 study
+# (benchmarks/issue101_rate_unit_census.py, preregistration in
+# docs/explanation/f5-calibration-preregistration.md), with two measured lags
+# behind the spectral gap that support the design labels. No diagnostic,
+# threshold or verdict of the package changes, and no rule reads a lag. It must
+# NOT be described as a calibrated or validated F5 rule: the holdout split is
+# not evaluated, the labels await a physics review, and at c = 10 today's rule
+# fires on 20 of 84 negative systems. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad
