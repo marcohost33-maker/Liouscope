@@ -665,8 +665,9 @@ def _nonnegative_least_squares(a: np.ndarray, b: np.ndarray) -> np.ndarray:
             # Walk towards the target until the first weight reaches zero.
             now = weights[used]
             down = target <= 0.0
-            step = np.full(used.size, math.inf)
-            step[down] = np.where(now[down] > 0.0, now[down] / (now[down] - target[down]), 0.0)
+            shrinking = down & (now > 0.0)
+            step = np.where(down, 0.0, math.inf)
+            step[shrinking] = now[shrinking] / (now[shrinking] - target[shrinking])
             leaving = int(np.argmin(step))
             weights[used] = np.maximum(now + step[leaving] * (target - now), 0.0)
             weights[used[leaving]] = 0.0
@@ -694,7 +695,7 @@ def _refitted_mixture(
     ones = np.ones((tau.size, 1))
     constant = ones if offset == "nonnegative" else np.hstack([ones, -ones])
     active = proposal.rates
-    offsets = np.zeros(1)
+    offsets: np.ndarray = np.zeros(1)
     best: _Proposal | None = None
     for zoom in range(6):
         rates = np.unique(np.outer(active, np.exp(offsets)))

@@ -716,6 +716,28 @@ def test_least_squares_agrees_with_scipy_on_well_conditioned_problems() -> None:
     assert not mc._nonnegative_least_squares(np.eye(3), -np.ones(3)).any()
 
 
+def test_least_squares_is_optimal_on_small_integer_problems() -> None:
+    """Small integers hit the exact ties and zeros that random reals avoid; the first
+    version divided 0 by 0 when ``b`` was itself a column of ``a``.
+    """
+    x = mc._nonnegative_least_squares(np.array([[-2.0, 1.0], [1.0, -2.0]]), np.array([-2.0, 1.0]))
+    np.testing.assert_allclose(x, [1.0, 0.0], atol=1e-15)
+    rng = np.random.default_rng(12)
+    checked = 0
+    while checked < 1500:
+        m = int(rng.integers(2, 7))
+        a = rng.integers(-2, 3, size=(m, int(rng.integers(1, m + 1)))).astype(float)
+        b = rng.integers(-3, 4, size=m).astype(float)
+        if np.linalg.matrix_rank(a) < a.shape[1]:
+            continue
+        x = mc._nonnegative_least_squares(a, b)
+        slope = a.T @ (b - a @ x)
+        assert x.min() >= 0.0
+        assert slope.max() < 1e-12
+        assert np.abs(slope[x > 0.0]).max(initial=0.0) < 1e-12
+        checked += 1
+
+
 def test_least_squares_resolves_almost_equal_columns() -> None:
     """Neighbouring rates differ by 3e-4. ``scipy.optimize.nnls`` of SciPy 1.13 may
     run forever on such columns. With the plain residual ``b - a @ x`` the search
