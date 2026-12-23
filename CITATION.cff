@@ -332,6 +332,17 @@ abstract: >-
 # point the bound is finite and rests on LAPACK's splitting of the defective
 # pair: describe it as numerical, never as an enclosure. MANIFEST_SCHEMA is
 # unchanged.
+# Also pending for the next cut: opt-in exclusion certificates for relaxation
+# curves (fitting.mixture_certificate) and the KMS detailed-balance observables
+# they need (numerics.detailed_balance). An addition; no reported value changes.
+# Describe them as one-sided and conditional on the caller's joint error bound:
+# they prove which model families a curve cannot come from. They must NOT be
+# described as detecting a model, as proving or refuting detailed balance (a
+# Hamiltonian alone breaks KMS symmetry in thermal equilibrium), or as a change to
+# the A10/F5 decision path. Background: Fagnola and Umanita, Commun. Math. Phys.
+# 298, 523 (2010), doi 10.1007/s00220-010-1011-1; Berg and Song, Ann. Statist.
+# 51, 2440 (2023), doi 10.1214/23-AOS2335; Temme et al., J. Math. Phys. 51,
+# 122201 (2010), arXiv:1005.2358. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad

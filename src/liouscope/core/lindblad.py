@@ -178,7 +178,7 @@ def build_liouvillian(
     # Silence NumPy's intermediate warning and fail closed on the actual output.
     with np.errstate(over="ignore", invalid="ignore"):
         # Coherent part: -i ( I (x) H - H.T (x) I )
-        L_super = -1j * (np.kron(eye, H) - np.kron(H.T, eye))
+        L_super: np.ndarray = -1j * (np.kron(eye, H) - np.kron(H.T, eye))
 
         # Dissipative part
         for gamma, L_op in zip(rates, jump_ops, strict=True):

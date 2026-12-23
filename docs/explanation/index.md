@@ -9,6 +9,8 @@ repository.
 
 - {doc}`no-single-number` — why the Liouvillian gap alone misleads, and why
   every LiouScope result is a structured report instead of a rate.
+- {doc}`f5-reversible-control-family` — a negative control for the
+  phantom-relaxation label, what a theorem proves about it and what it does not.
 - {doc}`layers-and-taxonomy` — the D1–D24 diagnostic layers, the A1–A12
   mechanism taxonomy and the evidence-graded verdict vocabulary.
 - {doc}`reproducibility` — the audit chain: seeds, SPEC 7, manifests and
@@ -19,6 +21,7 @@ repository.
 :maxdepth: 1
 
 no-single-number
+f5-reversible-control-family
 layers-and-taxonomy
 reproducibility
 ```
