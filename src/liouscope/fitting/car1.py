@@ -102,7 +102,8 @@ def is_uniform_grid(t: np.ndarray, *, rtol: float = GRID_UNIFORM_RTOL) -> bool:
 def car1_rho(t: np.ndarray, theta: float) -> np.ndarray:
     """Per-step correlations ``a_k = exp(-theta * dt_k)``; length ``len(t) - 1``."""
     dt = np.diff(np.asarray(t, dtype=float))
-    return np.exp(-abs(float(theta)) * dt)
+    rho: np.ndarray = np.exp(-abs(float(theta)) * dt)
+    return rho
 
 
 def whiten_car1(residuals: np.ndarray, t: np.ndarray, theta: float) -> np.ndarray:
