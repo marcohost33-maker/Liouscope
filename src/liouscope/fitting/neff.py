@@ -69,7 +69,25 @@ def estimate_neff_geyer(residuals: np.ndarray, *, max_lag: int | None = None) ->
     if max_lag is None:
         max_lag = min(n // 2, 200)
 
-    rho = _autocorr(residuals, max_lag)
+    # PR #193 review (relaxation.py:1291, the same class as the PR #134
+    # finding on :func:`ar1_correlation`): the autocorrelations are ratios of
+    # quadratic forms, but the dot products that form them are not scale
+    # safe. Residuals below ~1e-162 square to 0, ``_autocorr`` then reads a
+    # zero variance and returns no correlation, and ``N_eff`` becomes ``n``:
+    # measured on a resolved two-rate M2 fit, 62.70 at amplitude 1 and 80.0
+    # at amplitude 1e-170 -- and ``N_eff`` is the AICc sample size on a uniform
+    # grid. Same normalisation as :func:`ar1_correlation`: divide by the exact
+    # power of two nearest the peak, which is bit-identical wherever the
+    # unnormalised arithmetic stayed in range (the underflow it can cause is
+    # this function's own scaling and below one rounding of the ratio; see
+    # there). The input is finite here and an all-zero series keeps the
+    # unnormalised path.
+    peak = float(np.max(np.abs(residuals))) if n else 0.0
+    if peak > 0.0:
+        with np.errstate(under="ignore"):
+            rho = _autocorr(np.ldexp(residuals, -math.frexp(peak)[1]), max_lag)
+    else:
+        rho = _autocorr(residuals, max_lag)
     tau = 0.0
     m = 0
     while 2 * m + 1 <= max_lag:

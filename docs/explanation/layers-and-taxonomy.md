@@ -190,3 +190,164 @@ was labelled A10/F5 `CANDIDATE` whenever `henrici_eta > 1`
 keeps its own route: the defective Jordan rung (`A10_JORDAN_M3A`) reads the
 relaxation-fit shape and is unaffected. The threshold calibration of slice C
 remains open.
+
+**A gap inside the spectral resolution is gapless, whatever its sign.** The
+resolution is `gap_resolution`: the zero-mode cutoff the spectral layer applied
+to the spectrum, published as `SpectralResult.zero_cutoff`. For an applicable
+zero-mode certificate that is the certificate's applied tolerance. For an
+inapplicable one (no established trace preservation) it is the radius-based
+proxy `1e3 * eps * max|lambda|`, not the certificate's operator-norm band,
+which the layer does not filter by. Both scale with the rate unit. A resolution
+that is claimed but cannot be stated resolves no gap, and the leg abstains.
+
+The same rule holds wherever the gap is read as a scale or as a certificate.
+The transient layer takes the gapless D14 time window and `kappa_trans = inf`
+for an unresolved gap; it does not scale the window to `horizon / gap`, which
+for a round-off gap of 1e-15 is about 1e16 time units. `gns_certified` and
+`sym_gap_corroborated` require a resolved gap, not a positive one. D17
+(`gap_rate_consistency`), which two A1 rungs read, is infinite for an
+unresolved gap, as for `gap <= 0`: a round-off gap is not a rate to compare a
+fitted rate with. The default relaxation window (next section) reads the same
+resolved gap. All consumers take the rule from
+`liouscope.numerics.scale.resolved_gap_or_gapless`
+(`tests/test_issue101_round_off_gap_sign.py`).
+
+## The relaxation window is measured in the system's own relaxation time
+
+Everything the relaxation layer reports — D5, D6, D7, the M0..M3b AICc
+comparison, `beta_D`, its BCa interval and the D17 gap-rate check — is fitted
+on a time grid. A decay rate has dimension `1/time`, so an *absolute* default
+window would be an unstated claim about the caller's unit of time.
+
+When `t_grid` is omitted, `diagnose()` therefore spans
+
+```text
+t in [0, RELAXATION_HORIZON / Delta],   80 uniform samples
+```
+
+with `Delta` the D1 gap and `RELAXATION_HORIZON = 10` — a fixed number of
+e-foldings of the slowest mode, which is the only window carried along by the
+rescaling `L → cL`. The fitted rates track that rescaling to ≤1.2e-3 relative
+over twelve decades of rate units
+(`tests/test_relaxation_grid_scale.py`). At `Delta = 1` the grid is
+bit-identical to the historical `linspace(0.0, 10.0, 80)`; when no decay scale
+is resolved (`Delta <= 0`) that historical window is used, since there is then
+no timescale to scale by.
+
+The grid is **uniform whenever a uniform grid suffices** — which is whenever
+the spread between the slowest and the fastest mode stays under about
+`(n_points − 1) / horizon = 7.9`. Past that the window switches to a two-scale
+grid (below), and the residual model switches with it.
+
+Which window produced a given run is recorded on the report, so it never has
+to be inferred — including the grid itself, which is the abscissa the exported
+D5/D6/D7 curves are sampled on:
+
+```python
+report.relaxation.t_grid_source
+#   "caller" | "gap_scaled" | "gap_scaled_multiscale" | "legacy_fixed"
+report.relaxation.t_grid_span
+report.relaxation.t_grid         # the sampling, not just its extent
+report.relaxation.residual_model
+#   what the SUCCESSFUL fits were ACTUALLY whitened with, not what the grid
+#   asked for; a fit that failed selected no residual model and counts for none:
+#   "ar1"               uniform grid, discrete AR(1)
+#   "ar1_unavailable"   uniform grid and no fit succeeded
+#   "car1"              non-uniform grid, every successful fit whitened continuous-time
+#   "car1_fallback_ar1" CAR(1) theta failed on every successful fit -> AR(1) fallback
+#   "car1_mixed"        some successful fits CAR(1), some fallen back
+#   "car1_unavailable"  non-uniform grid and no fit succeeded
+```
+
+### What one uniform window cannot do — and what replaced it
+
+The two requirements pull against each other. The window must reach `~1/Δ` to
+see the slowest mode relax; the step must stay below `~1/r` to see a mode at
+rate `r` at all. Eighty uniform samples over ten e-foldings give
+
+```text
+samples_per_fast_efolding = min over modes of  1 / (r · blind_r)
+```
+
+where `blind_r` is the largest interval the grid leaves unsampled **while that
+mode still has amplitude** — i.e. the largest gap that starts before `1/r`,
+counting the lead-in `[0, t[0]]` as a gap. The lead-in matters because
+`diagnose()` accepts any non-negative start: on `linspace(100, 101, 101)` a
+rate-1 mode is sampled a hundred times per e-folding by its step and is still
+long gone by the first sample. On a uniform grid starting at zero this reduces
+to `1 / (r_max · dt) ≈ 7.9 · Δ / r_max`, so roughly an **eightfold** spread of
+timescales is the most one uniform grid can straddle.
+
+Widening the window does not help: an absolute window resolves the fast mode
+and misses the relaxation entirely, which is worse for the quantity this layer
+reports (measured `beta_D_linear` `3.5e4` relative from the true gap, against
+`0.58` for the uniform gap-scaled window).
+
+What *does* help is a non-uniform grid — and the reason this layer long
+declined to use one turned out to be false. The objection was that the GLS
+layer "whitens with a single AR(1) coefficient, which presumes a constant
+sample interval". That is a property of the **discrete parametrisation**, not
+of the noise. The stationary continuous-time process (Ornstein–Uhlenbeck,
+equivalently CAR(1)) has `Corr(t, t+d) = exp(−θ·d)` for any `d`, so on an
+arbitrary grid one whitens with the per-step `a_k = exp(−θ·dt_k)` and rescales
+by `sqrt(1 − a_k²)` to keep the result homoskedastic. Measured on a two-scale
+grid with exact OU noise, the median `|lag-1 autocorrelation|` of the whitened
+residuals is `0.374` with one constant `ρ` — taken at the median step, that
+scheme's best case — against `0.073` with the per-step coefficient. On a
+uniform grid both schemes give `0.073`, which is what shows the contrast comes
+from the grid rather than from the comparison.
+
+So the default window is now **repaired**, not merely disclosed. When the
+uniform grid cannot resolve the fastest mode (`max(−Re λ)`, taken from the
+spectrum, never guessed), half the points cover `[0, horizon/r_max]` and the
+rest carry the window out to `horizon/Δ`; `liouscope.fitting.car1` supplies the
+whitening, the exact `N_eff = n² / Σ_jk exp(−θ|t_j − t_k|)` and the
+exact-transition bootstrap resampler that go with it. On the reviewer's case
+(rates `1e-6` and `1`) the AICc winner M2 now recovers the fast rate as `1.10`
+against a true `1.0`, where the uniform window's M2 reported `2.17e-05` for it,
+and the D17 linear rate lands `0.021` from the gap instead of `0.58`.
+
+The disclosure remains for what the two-scale grid still cannot reach:
+
+- a **caller-supplied** `t_grid` that does not resolve its own system;
+- an **intermediate** timescale. The two segments resolve the fastest and the
+  slowest mode; a mode between them can fall entirely between the coarse late
+  samples. On three damped qubits at `1e-6`, `1e-3` and `1` the middle mode is
+  sampled `0.0019` times per e-folding and the warning fires, naming that mode.
+
+Below one sample per e-folding the layer emits an
+`UnderResolvedTransientWarning` and records
+`report.relaxation.samples_per_fast_efolding`. Despite its name that number
+belongs to the **worst-resolved** mode, which on a three-scale system is the
+intermediate one, so the report also records *which* mode and *which* interval
+it is about — the same three values the warning quotes, kept after the warning
+stream is gone:
+
+```python
+report.relaxation.worst_resolved_rate            # decay rate r of that mode
+report.relaxation.worst_resolved_blind_interval  # largest unsampled gap while it still has amplitude
+report.relaxation.worst_resolved_blind_start     # where that gap begins; 0.0 with t_grid[0] > 0 = unsampled lead-in
+```
+
+All four are NaN when the spectral layer's zero-mode certificate is applicable
+but unresolved: D1 is withheld there, and the relaxation layer then derives
+nothing — no fast scale, no resolution guard, no missed-mode identity — from
+the candidate spectrum the certificate rejected.
+
+The reported rates then describe the dynamics the window *does* resolve, and a
+caller who needs the missing component must supply a `t_grid` covering it —
+reading the resulting rates as describing *that* window.
+
+This closes the time-grid unit dependence only. The `henrici_eta > 1.0` gate
+above is unaffected: `henrici_eta` is rate-dimensioned, so on an
+amplitude-damped qubit it equals the rescaling factor `c` exactly and still
+flips A5 → A10 between `c = 1` and `c = 3` whatever the grid. A third,
+independent dependence sits in the least-squares solver's own convergence
+controls (issue #111). Neither is asserted away by the grid work.
+
+The window reads the same resolved gap as every other consumer (see above):
+a gap at or below the spectral layer's `zero_cutoff` is gapless whatever its
+sign and takes the legacy window, `t_grid_source == "legacy_fixed"`. Without
+this a positive round-off gap of 1e-18 to 1e-14 set a window of `horizon /
+gap`, 1e15 to 1e19 time units, and the fit reported a "rate" of the same
+size (`tests/test_pr193_relaxation_round_off_gap.py`).
