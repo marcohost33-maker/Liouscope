@@ -23,8 +23,9 @@ the relaxation time grid ``t_ref / c``. With the grid rescaled, every
 trajectory is the same curve in rescaled time, so a difference between two
 rate factors comes from an estimator grid or a decision threshold that is
 absolute in the rate, not from the relaxation fit seeing a different window.
-``--default-grid`` runs the library default instead (an absolute
-``linspace(0, 10, 80)``), which is what a caller gets who passes no grid.
+``--default-grid`` runs the library default instead, which is what a caller gets
+who passes no grid: ten relaxation times, or the absolute ``linspace(0, 10, 80)``
+for a system without a resolved gap (N0 and N3).
 
 Families
 --------

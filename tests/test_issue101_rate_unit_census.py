@@ -24,6 +24,10 @@ import numpy as np
 import pytest
 
 import liouscope as ls
+from liouscope.core.lindblad import steady_state
+from liouscope.diagnostics.relaxation import default_relaxation_grid, fastest_decay_rate
+from liouscope.diagnostics.spectral import compute_spectral_layer
+from liouscope.numerics.scale import resolved_gap_or_gapless
 
 _BENCH_DIR = Path(__file__).resolve().parent.parent / "benchmarks"
 _NAME = "issue101_rate_unit_census"
@@ -580,3 +584,26 @@ def test_an_unphysical_reference_is_refused(mutate: Any, message: str) -> None:
     system = _census().coherent_spectator(0)
     with pytest.raises(ValueError, match=message):
         replace(system, rho_steady=mutate(system.rho_steady))
+
+
+def test_the_default_grid_follows_the_rate_unit_only_where_a_gap_exists() -> None:
+    """The preregistration names N0 and N3 as the only families whose default
+    window is absolute, and uses that to explain the ``--default-grid`` run."""
+    absolute = np.linspace(0.0, 10.0, 80)
+    without_gap = set()
+    for name, build in _census().FAMILIES.items():
+        system = build(0)
+        scaled = {}
+        for c in (1.0e-3, 1.0, 1.0e3):
+            L = c * system.L
+            rho = system.rho_steady
+            spectral = compute_spectral_layer(L, steady_state(L) if rho is None else rho)
+            gap = resolved_gap_or_gapless(spectral.gap, spectral.zero_cutoff)
+            fast = fastest_decay_rate(L, eigenvalues=spectral.eigenvalues)
+            scaled[c] = default_relaxation_grid(gap, fast_rate=fast)
+        if all(np.array_equal(t, absolute) for t in scaled.values()):
+            without_gap.add(name)
+            continue
+        for c, t in scaled.items():
+            np.testing.assert_allclose(c * t, scaled[1.0], rtol=1.0e-9)
+    assert without_gap == {"N0", "N3"}

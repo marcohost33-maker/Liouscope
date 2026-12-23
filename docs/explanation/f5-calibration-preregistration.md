@@ -38,9 +38,11 @@ grid `linspace(0, 10, 80) / c`. With the grid rescaled, every trajectory is
 the same curve in rescaled time. A difference between two rate factors then
 comes from an estimator grid or a threshold that is absolute in the rate.
 
-The library default grid is an absolute `linspace(0, 10, 80)`. A caller who
-passes no grid gets a second, separate unit dependence from it. The census
-measures that with `--default-grid`; fixing it is PR #115, not this study.
+A caller who passes no grid gets the library default. Since PR #193 that is ten
+relaxation times, `linspace(0, 10 / gap, 80)`, or a two-scale grid when the fastest
+mode needs one. It follows a change of the rate unit. Only a system without a
+resolved gap keeps the absolute `linspace(0, 10, 80)`; in this census these are N0
+and N3. `--default-grid` measures this case.
 
 `tests/test_issue101_rate_unit_census.py` pins the harness: the family
 premises, the disjoint splits, the exact application of the relation and a
@@ -286,8 +288,10 @@ PR #197, and 11, 12 and 9, 9 at the head of PR #193.
 
 ### With the library default time grid
 
-The same census with the default grid, an absolute `linspace(0, 10, 80)`,
-which is what a caller gets who passes no `t_grid`. Result digest
+The same census with the grid a caller gets who passes no `t_grid`: ten relaxation
+times for the eight families with a gap (two-scale in 35 of the 84 N2 runs), the
+absolute `linspace(0, 10, 80)` for N0 and N3. For the eight families the product of
+`c` and the grid is the same at all rate factors to a relative 4.1e-14. Result digest
 `1ef5742edf7e2649a7ddebb0bc047dc233bee051b8af2bbe23d67f8328ebffa0`.
 
 | Family | Label | n | Class stable | Verdict stable | F5 fired at `c` = 1e-3 … 1e3 |
@@ -305,23 +309,39 @@ which is what a caller gets who passes no `t_grid`. Result digest
 
 The class is stable for 56 of 120 systems, against 66 of 120 with the rescaled
 grid. The F5 counts are identical in both runs, which is consistent with an F5
-path that does not read the time grid. The difference sits in N3 and N4. Its likely
-cause is the fixed observation window: for rates of order one at `c = 1`, the default
-grid covers a hundredth of a relaxation time at `c = 1e-3` and ten thousand of them at
-`c = 1e3`.
+path that does not read the time grid. The difference sits in N3 and N4, and it has two
+causes:
+
+- **N3: the absolute window.** N3 has no gap. For rates of order one at `c = 1`, the
+  window covers a hundredth of a relaxation time at `c = 1e-3` and ten thousand of them
+  at `c = 1e3`.
+- **N4: a degenerate limit of the oscillating model M3b.** The window is the same at
+  every rate factor. Traced on indices 0 and 2, which are stable with the rescaled grid
+  only, and on index 14, which is stable with neither. M3b can run into the limit of
+  growing amplitude (137 to 339 times the curve) and vanishing frequency; the fitted
+  "oscillation" then turns by 0.04 to 0.09 rad over the whole window. Rounding decides
+  whether the optimiser gets there, and whether it stops before its limit of 2000
+  evaluations. If it does both, M3b wins and the class is A8; otherwise it is A12 or A1.
+  On identical curves the code of `main` at `6807946` returns the same fits, so PR #193
+  did not introduce this.
+
+The second cause is a defect of the library, not of this study. Issue #206 covers the
+unit dependence of the M3b fit. Rescaling the time there would make the outcome uniform,
+but an A8 would still rest on an oscillation that the window cannot show. M3b needs an
+identification check of its own, as M2 has since PR #193.
 
 In the baseline of 2026-11-22 the difference was much larger, 1 of 60 systems against 35
 of 60 on the five families of that date. On the same five it is now 27 against 37. The
-relaxation-fit work of PR #193 is the cause here too: on the first four systems of
-N1 and of N2 the class is stable for 0 of 8 with the code of PR #197 and for 6 of 8 with
-the code of PR #193. What remains is the subject of PR #115. This study uses the
-rescaled grid throughout.
+default window was absolute for every system at that time, and PR #193 ties it to the
+gap: on the first four systems of N1 and of N2 the class is stable for 0 of 8 with the
+code of PR #197 and for 6 of 8 with the code of PR #193. This study uses the rescaled
+grid throughout.
 
 ## Procedure
 
 1. **Phase 0, done.** Harness, families N1 to N4 and P1, baseline.
 2. **Phase 1.** Families N0, N5, N6, P2 and P3: done 2026-12-23. Still open: isolate
-   the rate-unit dependence of the relaxation-fit rungs seen on N2.
+   the rate-unit dependence of the relaxation-fit rungs seen on N2 and N4 (issue #206).
 3. **Phase 2.** Develop a candidate rule on the calibration split only.
 4. **Phase 3.** Freeze rule and criteria in a commit. Physics review of the
    labels, the rule and C2/C3.
@@ -338,7 +358,7 @@ split was evaluated.
    point (residual 0.75 at index 0): the spectator's coherences rotate. Found
    by the cross-family review (LIOU-20261121-B1). The reference is now the
    time-averaged state, every supplied reference is checked for stationarity,
-   and the baseline below was measured again. The first baseline (digests
+   and the baseline was measured again the same day. The first baseline (digests
    `49ae198c…29bd3` and `1c55a36f…f2e87`) is superseded and is not calibration
    evidence.
 2. **2026-11-22, P2 definition.** P2 was registered as "defective zero mode
@@ -361,6 +381,9 @@ split was evaluated.
    0.19). Dephasing was added to make it the slowest one. No baseline had been taken.
 6. **2026-12-23, a rule considered and rejected.** `D1 = D2b` as a veto against F5, on
    calibration data only; see "Candidate rules".
+7. **2026-12-23, description of the default grid corrected.** The text still called it
+   absolute, which had been true at the head of PR #197, and explained N4 by it. The
+   measurement is unchanged (same digests); the description and the cause were wrong.
 
 ## References
 

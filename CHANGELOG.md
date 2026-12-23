@@ -565,8 +565,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
       although none of them lags behind the gap.
     - The four scale-relative slice A diagnostics are invariant on all ten families:
       largest relative range 4.5e-13.
-    - With the library default time grid (an absolute `linspace(0, 10, 80)`) the class
-      is stable for 56 of 120 systems. The F5 counts are the same.
+    - With the library default time grid the class is stable for 56 of 120 systems. The
+      F5 counts are the same. Two causes: the families without a gap keep an absolute
+      window, and on N4 the oscillating model M3b can run into a limit of growing
+      amplitude and vanishing frequency, which decides A8 by rounding (issue #206; not
+      introduced by PR #193).
     - The first baseline (2026-11-22, 35 of 60 and 1 of 60 systems) was taken at the
       head of PR #197. The relaxation-fit work of PR #193 changed the class stability
       since then, not the F5 counts.
