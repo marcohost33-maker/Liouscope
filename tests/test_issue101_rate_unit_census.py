@@ -316,23 +316,25 @@ def test_the_reset_family_decays_exactly_at_the_gap_and_is_not_normal(index: int
         )
 
 
+@pytest.mark.parametrize("rate_unit", [1.0e-9, 1.0, 1.0e9])
 @pytest.mark.parametrize("index", [0, 2, 4])
-def test_the_cascade_has_a_defective_mode_at_the_gap(index: int) -> None:
+def test_the_cascade_has_a_defective_mode_at_the_gap(index: int, rate_unit: float) -> None:
     """P2: algebraic multiplicity two, geometric multiplicity one, at ``-gamma``,
     and no coherence is as slow."""
-    system = _census().equal_rate_cascade(index)
+    L = rate_unit * _census().equal_rate_cascade(index).L
     # Populations are the diagonal entries of rho, at positions 0, 4 and 8.
     populations = [0, 4, 8]
     coherences = [i for i in range(9) if i not in populations]
-    assert not system.L[np.ix_(populations, coherences)].any()
-    assert not system.L[np.ix_(coherences, populations)].any()
-    block = system.L[np.ix_(populations, populations)].real
+    assert not L[np.ix_(populations, coherences)].any()
+    assert not L[np.ix_(coherences, populations)].any()
+    block = L[np.ix_(populations, populations)].real
     gamma = -block[2, 2]
-    assert gamma > 0.0 and block[1, 1] == pytest.approx(-gamma)
-    shifted = block + gamma * np.eye(3)
+    assert gamma > 0.0 and block[1, 1] == pytest.approx(-gamma, rel=1.0e-12, abs=0.0)
+    # In units of gamma, so that the rank threshold is a pure number.
+    shifted = block / gamma + np.eye(3)
     assert np.linalg.matrix_rank(shifted, tol=1.0e-12) == 2
     assert np.linalg.matrix_rank(shifted @ shifted, tol=1.0e-12) == 1
-    slowest = np.linalg.eigvals(system.L[np.ix_(coherences, coherences)]).real.max()
+    slowest = np.linalg.eigvals(L[np.ix_(coherences, coherences)]).real.max()
     assert slowest < -1.2 * gamma
 
 
