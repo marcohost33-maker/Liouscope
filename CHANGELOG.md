@@ -544,42 +544,58 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - **Rate-unit census and preregistration for the F5 calibration study (issue
-  #101 slice C, phase 0; `claim_status: pending`). No threshold and no verdict
+  #101 slice C, phases 0 and 1; `claim_status: pending`). No threshold and no verdict
   changes.**
   - **What it is.** `benchmarks/issue101_rate_unit_census.py` runs the full
     pipeline on `c * L` for seven rate factors from 1e-3 to 1e3, with the
-    relaxation time grid rescaled to `t_ref / c`, on five declared control
-    families (four F5-negative, one F5-positive). A change of rate unit is the
+    relaxation time grid rescaled to `t_ref / c`, on ten declared control
+    families (seven F5-negative, two F5-positive, one with a pending label). A change of rate unit is the
     same physics, so the class must not depend on `c`.
     `docs/explanation/f5-calibration-preregistration.md` declares the
     families, the calibration/holdout split, the metrics and the acceptance
     criteria before any threshold is fitted.
-  - **Baseline, calibration split** (12 systems per family, x86-64, NumPy
-    2.5.3, SciPy 1.18.1, at the head of PR #197):
-    - The class is the same at all seven rate factors for 35 of 60 systems,
-      the verdict for 29.
-    - The F5-positive control fires in 12 of 12 cases at `c >= 1` and in 0 of
-      12 at `c < 1`.
-    - Thermal detailed-balance systems are never F5 at `c <= 1` and are F5 in
-      6, 6 and 7 of 12 cases at `c = 10, 100, 1000`.
-    - The four scale-relative slice A diagnostics are invariant on all five
-      families: largest relative range 4.5e-13.
-    - With the library default time grid (an absolute `linspace(0, 10, 80)`)
-      the class is stable for 1 of 60 systems. The F5 counts are the same.
+  - **Baseline, calibration split** (2026-12-23, ten families with 12 systems each,
+    x86-64, NumPy 2.5.5, SciPy 1.18.1):
+    - The class is the same at all seven rate factors for 66 of 120 systems, the
+      verdict for 61.
+    - The positive control P1 fires in 12 of 12 cases at `c >= 1` and in 0 of 12 at
+      `c < 1`. The positive hopping chain P3 fires in 6 of 12 at `c >= 1`.
+    - No negative system is F5 at `c < 1`. At `c = 10` it is 6 of 12 thermal qubits
+      (N1), 4 of 12 reset processes (N5) and 10 of 12 reversible generators (N6),
+      although none of them lags behind the gap.
+    - The four scale-relative slice A diagnostics are invariant on all ten families:
+      largest relative range 4.5e-13.
+    - With the library default time grid (an absolute `linspace(0, 10, 80)`) the class
+      is stable for 56 of 120 systems. The F5 counts are the same.
+    - The first baseline (2026-11-22, 35 of 60 and 1 of 60 systems) was taken at the
+      head of PR #197. The relaxation-fit work of PR #193 changed the class stability
+      since then, not the F5 counts.
   - **Corrected after the cross-family review, before any fitting**
     (2026-11-22; deviations log in the preregistration).
     - The N3 steady-state reference was the state after 300 time units, which
       is not a fixed point: the spectator's coherences rotate (residual 0.75).
       It is now the time-averaged state, and the harness refuses a supplied
-      reference whose stationarity residual exceeds 1e-11. The baseline above
-      is the re-measured one; N3 changed from 6 to 4 verdict-stable systems.
+      reference whose stationarity residual exceeds 1e-11. The baseline was
+      measured again; N3 changed from 6 to 4 verdict-stable systems.
     - The required positive family "Jordan block at zero" is not a GKSL
       generator. It is replaced by a defective decaying mode, label pending.
+  - **All registered control families are in the harness (phase 1, 2026-12-23).** New:
+    N0 zero operator, N5 reset process (d = 3, 5, 7), N6 reversible generators, P2
+    cascade with a defective mode at the gap (label pending), P3 biased hopping chain
+    (d = 4, 6, 8).
+    - The census measures what the labels claim: the largest lag of the trace distance
+      behind the gap, over many initial states, in units of `1 / gap`. It is 0 for every
+      negative family with a gap and above 0.5 for every positive system. No rule reads
+      it.
+    - `D1 = D2b` as a veto against F5 was considered and rejected: the ratio is 1 on the
+      positive control P1.
+    - Two confounders were found and are now varied independently in N5: the purity of
+      the steady state, which `kreiss_scaled` follows with a correlation of 0.9997, and
+      the speed of the coherent rotation, which `radius / gap` follows.
+    - `--jobs` runs the census in parallel processes with an identical result digest,
+      `--families` restricts it.
   - **What it is not.** Not a gate and not a calibration. The holdout split
-    is not evaluated. Four control families that the design requires (zero
-    operator, Jordan block at zero, skin-effect chain and a non-phantom
-    non-normal family, the last two at three system sizes) are not in the
-    harness yet.
+    is not evaluated.
   - `tests/test_issue101_rate_unit_census.py` pins the harness: family
     premises, disjoint splits, exact application of the rescaling, and a
     reproducible result digest.
