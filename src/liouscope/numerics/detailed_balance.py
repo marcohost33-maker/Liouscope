@@ -33,15 +33,32 @@ from __future__ import annotations
 
 import numpy as np
 
+from .._consts import EPS_HERMITICITY
+
 __all__ = ["kms_chi_squared", "kms_detailed_balance_defect", "kms_overlap"]
+
+
+def _require_hermitian(name: str, matrices: np.ndarray) -> None:
+    """Refuse finite-but-wrong input instead of symmetrising it away.
+
+    The formulas use the Hermitian part. A deviation at rounding level is harmless,
+    a larger one means that the array is not a state (a trajectory reshaped along
+    the wrong axes, for instance), and its Hermitian part would describe
+    something nobody computed.
+    """
+    if not np.isfinite(matrices).all():
+        raise ValueError(f"{name} must be finite")
+    skew = np.abs(matrices - np.conj(np.swapaxes(matrices, -1, -2))).max(axis=(-2, -1))
+    size = np.abs(matrices).max(axis=(-2, -1))
+    if not np.all(skew <= EPS_HERMITICITY * size):
+        raise ValueError(f"{name} must be Hermitian")
 
 
 def _full_rank_spectrum(sigma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Eigendecomposition of ``sigma``; raises unless it is resolvably full rank."""
     if sigma.ndim != 2 or sigma.shape[0] != sigma.shape[1]:
         raise ValueError(f"sigma must be a square matrix, got shape {sigma.shape}")
-    if not np.isfinite(sigma).all():
-        raise ValueError("sigma must be finite")
+    _require_hermitian("sigma", sigma)
     evals, evecs = np.linalg.eigh(0.5 * (sigma + sigma.conj().T))
     # Below the backward error of the eigensolver an eigenvalue cannot be told
     # from zero, and sigma^{-1/2} would be an artefact.
@@ -66,6 +83,7 @@ def _weighted_deviation(states: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     evals, evecs = _full_rank_spectrum(ref)
     if rho.ndim not in (2, 3) or rho.shape[-2:] != ref.shape:
         raise ValueError(f"states of shape {rho.shape} do not match sigma {ref.shape}")
+    _require_hermitian("states", rho)
     delta = rho - ref
     delta = 0.5 * (delta + np.conj(np.swapaxes(delta, -1, -2)))
     quarter = evals**-0.25
@@ -94,7 +112,8 @@ def kms_chi_squared(states: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     Raises
     ------
     ValueError
-        If ``sigma`` is not numerically full rank or the shapes disagree.
+        If ``sigma`` is not numerically full rank, an input is not finite or not
+        Hermitian, or the shapes disagree.
     """
     weighted = _weighted_deviation(states, sigma)
     out: np.ndarray = np.sum(np.abs(weighted) ** 2, axis=(-2, -1))

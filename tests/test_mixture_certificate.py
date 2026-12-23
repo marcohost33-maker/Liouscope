@@ -17,6 +17,7 @@ import decimal
 import itertools
 import json
 import math
+import time
 from decimal import Decimal
 from fractions import Fraction
 
@@ -248,11 +249,71 @@ def test_hankel_checker_rejects_tampering() -> None:
         {"indices": (-4, -3, -2, -1)},
         {"indices": i[:3]},
         {"sign": 0},
+        {"slope_limit": math.nan},
+        {"slope_limit": -1.0},
     ):
         assert not verify_hankel_witness(
             dataclasses.replace(witness, **bad), UNIFORM, y, 1e-5
         ), bad
     assert not verify_hankel_witness(witness, UNIFORM, y, 0.1)
+
+
+@pytest.mark.parametrize("start", [1.0, 1.0e3, 1.0e6])
+def test_rounded_time_steps_do_not_fake_an_exclusion(start: float) -> None:
+    """One exponential, sampled to the last bit at times that are equal steps only
+    up to a few ulp. ``D = 0`` no longer holds exactly, and with an error bound of
+    one ulp the unwidened test called M0 impossible in about five of six cases.
+    """
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        step = float(2.0 ** rng.integers(8, 30)) * float(np.spacing(start))
+        t = start + step * np.arange(6) + rng.integers(-3, 4, 6) * np.spacing(start)
+        s = [(Decimal(float(v)) - Decimal(float(t[0]))) / Decimal(step) for v in t]
+        y = np.array([float((-v).exp()) for v in s])
+        err = np.spacing(y)
+        assert assess_hankel_sign(t, y, err).excluded_models == ()
+
+
+def test_equal_steps_need_no_condition_on_the_slope() -> None:
+    t = np.arange(16) / 4.0
+    y = MIXTURES["two"](t)
+    report = assess_hankel_sign(t, y, 1e-9)
+    assert report.positive is not None
+    assert report.slope_limit == report.positive.slope_limit == math.inf
+    # Nothing excluded, nothing assumed.
+    assert assess_hankel_sign(t, np.exp(-t), 1e-9).slope_limit == math.inf
+    # Move one inner time of each quadruple by one ulp: still certified, but the
+    # witness now names its condition, and the unconditional claim is refused.
+    moved = t[:4].copy()
+    moved[1] = np.nextafter(moved[1], 1.0)
+    limited = assess_hankel_sign(moved, y[:4], 1e-9).positive
+    assert limited is not None
+    steepest = float(np.max(-np.diff(y[:4]))) / 0.25
+    assert 1024.0 * steepest <= limited.slope_limit < 1025.0 * steepest
+    assert verify_hankel_witness(limited, moved, y[:4], 1e-9)
+    boast = dataclasses.replace(limited, slope_limit=math.inf)
+    assert not verify_hankel_witness(boast, moved, y[:4], 1e-9)
+
+
+def test_the_slope_condition_is_necessary_for_oscillations() -> None:
+    """An M3b curve can pass through samples that "exclude" M3b, if it is steep.
+
+    ``0.5 + 0.5 cos(pi t) - K sin(pi t)`` has nodes at the integers; a shift of the
+    inner times by ``2**-45`` lets a huge ``K`` produce any inner value. Therefore
+    no exclusion of M3b at unequal steps can be free of a slope condition.
+    """
+    unit = 2.0**-45
+    t = np.array([0.0, 1.0 + 5.0 * unit, 2.0 + 8.0 * unit, 3.0])
+    y = np.array([1.0, 0.5, 0.2, 0.0])
+    amplitude = 0.1 / (math.pi * unit)
+    # sin(pi (n + x)) = (-1)^n sin(pi x), evaluated at the exact offsets x.
+    shift = np.array([0.0, 5.0 * unit, 8.0 * unit, 0.0])
+    sign = np.array([1.0, -1.0, 1.0, -1.0])
+    curve = 0.5 + 0.5 * sign * np.cos(math.pi * shift) - amplitude * sign * np.sin(math.pi * shift)
+    np.testing.assert_allclose(curve, y, atol=1e-12)
+    report = assess_hankel_sign(t, y, 1e-9)
+    assert "M3b" in report.excluded_models
+    assert report.slope_limit < 1e-6 * amplitude * math.pi
 
 
 # --------------------------------------------------------------------------
@@ -322,6 +383,79 @@ def test_checker_on_hand_verifiable_vectors(
 ) -> None:
     times = [Fraction(k, 3) for k in range(4)]
     assert mc._nonnegative_on_all_mixtures(weights, times, offset) is expected
+
+
+def _nonnegative_by_sturm(w: list[int]) -> bool:
+    """Exact decision of ``sum w_k x^k >= 0`` on ``[0, 1]``, sharing no code or idea
+    with the checker: real roots are isolated by Sturm sequences, then the sign is
+    read between them.
+    """
+    Poly = list[Fraction]
+
+    def trim(p: Poly) -> Poly:
+        while p and p[-1] == 0:
+            p = p[:-1]
+        return p
+
+    def divmod_(a: Poly, b: Poly) -> tuple[Poly, Poly]:
+        quotient, a = [Fraction(0)] * max(len(a) - len(b) + 1, 1), list(a)
+        while len(a) >= len(b):
+            factor, shift = a[-1] / b[-1], len(a) - len(b)
+            quotient[shift] = factor
+            a = trim([c - factor * (b[i - shift] if i >= shift else 0) for i, c in enumerate(a)][:-1])
+        return trim(quotient), a
+
+    def value(p: Poly, x: Fraction) -> Fraction:
+        total = Fraction(0)
+        for c in reversed(p):
+            total = total * x + c
+        return total
+
+    p = trim([Fraction(c) for c in w])
+    if not p or value(p, Fraction(0)) < 0 or value(p, Fraction(1)) < 0:
+        return not p
+    a, b = p, trim([k * c for k, c in enumerate(p)][1:])
+    while b:
+        a, b = b, divmod_(a, b)[1]
+    free = divmod_(p, a)[0]  # square-free part: every root once
+    chain = [free, trim([k * c for k, c in enumerate(free)][1:])]
+    while chain[-1]:
+        chain.append([-c for c in divmod_(chain[-2], chain[-1])[1]])
+
+    def changes(x: Fraction) -> int:
+        signs = [v > 0 for v in (value(q, x) for q in chain if q) if v != 0]
+        return sum(u != v for u, v in itertools.pairwise(signs))
+
+    # Split (0, 1] until every piece holds at most one root, then the sign on each
+    # side of a root is the sign at the ends of its piece.
+    stack = [(Fraction(0), Fraction(1))]
+    while stack:
+        lo, hi = stack.pop()
+        if value(p, lo) < 0 or value(p, hi) < 0:
+            return False
+        roots = changes(lo) - changes(hi)
+        if roots > 1 or (roots == 1 and 0 in (value(p, lo), value(p, hi)) and hi - lo > Fraction(1, 2**40)):
+            mid = (lo + hi) / 2
+            stack += [(lo, mid), (mid, hi)]
+    return True
+
+
+def test_checker_agrees_with_an_independent_exact_decision() -> None:
+    rng = np.random.default_rng(20261223)
+    seen = {(True, True): 0, (False, False): 0, (False, True): 0}
+    for _ in range(400):
+        w = [int(v) for v in rng.integers(-9, 10, size=int(rng.integers(3, 8)))]
+        if rng.random() < 0.5:  # close to the boundary: a square plus a small shift
+            root = [int(v) for v in rng.integers(-5, 6, size=3)]
+            w = [int(v) for v in np.convolve(root, root) * 10**6]
+            w[0] += int(rng.integers(-3, 4))
+        truth = _nonnegative_by_sturm(w)
+        # x = exp(-lambda): the weight of x^k belongs to time k.
+        verdict = mc._nonnegative_on_all_mixtures(w, [Fraction(k) for k in range(len(w))], "nonnegative")
+        assert truth or not verdict, w
+        seen[verdict, truth] += 1
+    assert seen[True, True] > 80 and seen[False, False] > 80
+    assert seen[False, True] < 40  # exact double roots: true, but not provable by boxes
 
 
 def test_a_double_root_at_rate_zero_is_refused_early(
@@ -422,6 +556,54 @@ def test_enclosures_do_not_depend_on_the_callers_decimal_context() -> None:
         assert verify_mixture_exclusion(exclusion, IRREGULAR, y, 1e-4)
 
 
+def test_a_witness_must_stay_inside_the_error_bar_on_both_sides() -> None:
+    t, y = np.array([0.0, 1.0, 2.0]), np.ones(3)
+    for constant, inside in ((0.75, True), (1.25, True), (0.75 - 2**-53, False),
+                             (1.25 + 2**-52, False)):
+        witness = MixtureWitness("nonnegative", (), (), constant)
+        assert verify_mixture_witness(witness, t, y, 0.25) is inside, constant
+
+
+def test_a_fully_decayed_witness_is_checked_quickly() -> None:
+    """The sum is about 10**-4e7 at the last sample. Writing that number out as a
+    fraction took from seconds to minutes."""
+    t, y = np.array([0.0, 1e-7, 1.0]), np.array([1.0, 0.0, 0.0])
+    start = time.perf_counter()
+    for rate in (1e8, 1e100, 1e300):
+        assert verify_mixture_witness(
+            MixtureWitness("nonnegative", (rate,), (1.0,), 0.0), t, y, 1e-3
+        )
+    assert assess_nonnegative_mixture(t, y, 1e-3).status == "COMPATIBLE"
+    assert time.perf_counter() - start < 5.0
+
+
+def test_bounds_of_other_number_types_are_refused() -> None:
+    """``proven <= float32(claim)`` rounds the proven bound first and let an
+    overstated claim pass."""
+    t, y = np.arange(4.0), np.array([1.0, 0.5, 0.35, 0.3])
+    witness = assess_hankel_sign(t, y, 1e-6).positive
+    assert witness is not None
+    overstated = np.float32(0.0024983)
+    assert float(overstated) > witness.bound
+    for bad in (
+        {"bound": overstated},
+        {"bound": np.float16(witness.bound)},
+        {"bound": Decimal(repr(witness.bound))},
+        {"indices": (0.0, 1.0, 2.0, 3.0)},
+        {"sign": 1.0},
+        {"slope_limit": np.float32(1.0)},
+    ):
+        assert not verify_hankel_witness(dataclasses.replace(witness, **bad), t, y, 1e-6), bad
+    curve, exclusion = _exclusion()
+    inflated = dataclasses.replace(exclusion, error_inflation=np.float32(1.0))
+    assert not verify_mixture_exclusion(inflated, IRREGULAR, curve, 1e-4)
+    flat = np.array([1.0, 1.0, 1.0, 1.0])
+    good = MixtureWitness("nonnegative", (0.0,), (1.0,), 0.0)
+    assert verify_mixture_witness(good, t, flat, 1e-6)
+    for bad in ({"rates": (np.float32(0.0),)}, {"amplitudes": (True,)}, {"constant": 10**400}):
+        assert not verify_mixture_witness(dataclasses.replace(good, **bad), t, flat, 1e-6), bad
+
+
 def test_witness_checker_rejects_what_is_not_a_witness() -> None:
     y = MIXTURES["two"](UNIFORM)
     good = MixtureWitness("nonnegative", (1.0, 0.2), (0.5, 0.5), 0.0)
@@ -475,6 +657,79 @@ def test_exclusion_survives_a_json_round_trip() -> None:
     raw = json.loads(json.dumps(dataclasses.asdict(exclusion)))
     raw["weights"] = tuple(raw["weights"])
     assert verify_mixture_exclusion(MixtureExclusion(**raw), IRREGULAR, y, 1e-4)
+
+
+@pytest.mark.parametrize(
+    "y",
+    [
+        np.exp(-UNIFORM) + 0.5j,
+        np.exp(-UNIFORM.astype(np.longdouble)) * (1 + np.finfo(np.longdouble).eps),
+        (np.exp(-UNIFORM) > 0.5),
+        np.array([str(v) for v in np.exp(-UNIFORM)]),
+        np.array([Fraction(1, 3)] * UNIFORM.size, dtype=object),
+        2**53 + 1 - np.arange(UNIFORM.size),
+    ],
+    ids=["complex", "longdouble", "bool", "text", "object", "large-int"],
+)
+def test_a_conversion_that_changes_the_samples_is_refused(y: np.ndarray) -> None:
+    if y.dtype == np.longdouble and np.finfo(np.longdouble).eps == np.finfo(float).eps:
+        pytest.skip("long double is double on this platform: nothing to lose")
+    for function in (assess_nonnegative_mixture, assess_hankel_sign):
+        with pytest.raises(ValueError, match=r"real numbers|exactly representable"):
+            function(UNIFORM, y, 1e-3)
+
+
+def test_masked_samples_are_refused() -> None:
+    y = np.ma.masked_array(np.exp(-UNIFORM), mask=UNIFORM > 9.0)
+    with pytest.raises(ValueError, match="masked"):
+        assess_nonnegative_mixture(UNIFORM, y, 1e-3)
+
+
+def test_integer_times_beyond_2_53_cannot_fake_an_exclusion() -> None:
+    """Epoch nanoseconds: rounding them to doubles bent one exponential enough to
+    be certified as "not a mixture"."""
+    n = np.arange(6)
+    with pytest.raises(ValueError, match="exactly representable"):
+        assess_nonnegative_mixture(2**60 + 300 * n, np.exp(-0.2 * n), 1e-6)
+    assert assess_nonnegative_mixture(300 * n, np.exp(-0.2 * n), 1e-6).status == "COMPATIBLE"
+
+
+def test_lossless_conversions_are_accepted() -> None:
+    y32 = np.exp(-UNIFORM).astype(np.float32)
+    assert assess_nonnegative_mixture(np.arange(41), y32, 1).status == "COMPATIBLE"
+
+
+@pytest.mark.parametrize(
+    ("disabled", "err"),
+    [
+        (("_refitted_mixture", "_polished_mixture"), 1e-5),
+        (("_polished_mixture",), 1e-8),
+        (("_refitted_mixture",), 1e-8),
+    ],
+    ids=["linear-program", "refit", "polish"],
+)
+def test_solver_rounding_of_a_bound_does_not_cost_the_witness(
+    monkeypatch: pytest.MonkeyPatch, disabled: tuple[str, ...], err: float
+) -> None:
+    """The linear program may return a constant of -1e-11 instead of 0.
+
+    It did on some CPUs and not on others, so the same data were COMPATIBLE here
+    and UNRESOLVED there. The class needs ``constant >= 0`` exactly.
+    """
+    original = mc.linprog
+
+    def rounding(*args: object, **kwargs: object) -> object:
+        solution = original(*args, **kwargs)
+        solution.x[-2] = -1.0e-11
+        return solution
+
+    monkeypatch.setattr(mc, "linprog", rounding)
+    for name in disabled:
+        monkeypatch.setattr(mc, name, lambda *_: None)
+    curve = MIXTURES["two"](UNIFORM)
+    result = assess_nonnegative_mixture(UNIFORM, curve, err)
+    assert result.status == "COMPATIBLE"
+    assert result.witness is not None and result.witness.constant >= 0.0
 
 
 @pytest.mark.parametrize(

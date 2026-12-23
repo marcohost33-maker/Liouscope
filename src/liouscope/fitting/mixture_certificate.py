@@ -56,11 +56,29 @@ any non-negative mixture                ``>= 0`` (Cauchy-Schwarz)
 ======================================  =======================================
 
 (rows evaluated at ``t_0 = 0``; a later start multiplies ``D`` by a positive
-factor). ``D > 0`` therefore excludes M0, M1, M3a and M3b, for all real
-parameter values and including aliased frequencies. ``D < 0`` excludes M0, M1
-and every non-negative mixture. In M2 the sign of ``D`` is the same at every
+factor). ``D > 0`` therefore excludes M0, M1, M3a and M3b. ``D < 0`` excludes M0,
+M1 and every non-negative mixture. In M2 the sign of ``D`` is the same at every
 position and step, so seeing *both* signs on one curve excludes M2 as well, that
 is the whole M0-M3b hierarchy.
+
+*Times that are only nearly equidistant.* The table needs equal steps, but most
+floating-point grids have them only up to rounding. Let ``s_k`` be the
+equidistant times with the same end points, ``h`` their step and ``delta`` the
+largest ``|t_k - s_k|``. A curve with ``|f'| <= S`` obeys
+``|y_k - f(s_k)| <= err_k + delta S``, so the sign is certified for the widened
+error bounds with ``S = 1024 max_k(|d_k| + err_k + err_{k+1}) / h``. This ``S`` is
+the witness's ``slope_limit`` (infinite when the steps are exactly equal).
+
+* M0, M1 and non-negative mixtures need no condition: for them
+  ``x exp(-x) <= 1 - exp(-x)`` gives
+  ``delta |f'| <= delta / (h - delta) * |f(t_k) - f(t_{k+1})|``, taken at the end
+  where the curve is steeper, which the widening covers.
+* M2, M3a and M3b are excluded for all parameter values whose curve is nowhere
+  steeper than ``slope_limit`` between the samples. No finite statement covers
+  the rest: an oscillation of arbitrarily large amplitude with nodes at the
+  ``s_k`` takes any value at times that miss the nodes. With exactly equal steps
+  that loophole does not exist and the exclusion holds for all real parameters,
+  aliased frequencies included.
 
 **What the certificates do not say.** They are one-sided. ``COMPATIBLE`` and
 ``UNRESOLVED`` are not evidence *for* a model. ``D > 0`` means "at least two
@@ -84,7 +102,7 @@ from itertools import product
 from typing import Literal
 
 import numpy as np
-from scipy.optimize import least_squares, linprog
+from scipy.optimize import least_squares, linprog, nnls
 
 OffsetMode = Literal["nonnegative", "free"]
 MixtureStatus = Literal["EXCLUDED", "COMPATIBLE", "UNRESOLVED"]
@@ -117,8 +135,9 @@ _ZERO = Decimal(0)
 _ONE = Decimal(1)
 
 # Work limits of the checker. Hitting one is a refusal (the certificate is not
-# accepted), never an acceptance.
-_MAX_BOXES = 60_000
+# accepted), never an acceptance. Certificates of the producer need some tens of
+# boxes; the limit bounds the time spent on a hopeless one to a few seconds.
+_MAX_BOXES = 5_000
 _MAX_TAIL_DOUBLINGS = 80
 # The box touching lambda = 0 is provable when g'(0) > 0. For a separator with
 # g(0) = g'(0) = 0 bisection would never end there; it is refused instead.
@@ -277,18 +296,43 @@ def _nonnegative_on_all_mixtures(
 # --------------------------------------------------------------------------
 
 
+def _exact_doubles(name: str, values: np.ndarray | float) -> np.ndarray:
+    """``values`` as doubles, refusing every conversion that changes a number.
+
+    A certificate is a statement about the samples it was given. Dropping an
+    imaginary part or rounding an extended-precision value would silently turn it
+    into a statement about other samples.
+    """
+    if np.ma.isMaskedArray(values):
+        raise ValueError(f"{name} is a masked array; pass the valid samples only")
+    raw = np.asarray(values)
+    if raw.dtype.kind not in "iuf":
+        raise ValueError(f"{name} must be real numbers, got dtype {raw.dtype}")
+    out: np.ndarray = raw.astype(float)
+    if raw.dtype.kind in "iu":
+        lossless = bool(np.all((raw >= -(2**53)) & (raw <= 2**53)))
+    else:
+        lossless = bool(np.all((out == raw) | ~np.isfinite(raw)))
+    if not lossless:
+        raise ValueError(
+            f"{name} of dtype {raw.dtype} is not exactly representable in double "
+            "precision; convert it yourself and account for the change"
+        )
+    return out
+
+
 def _validated(
     t: np.ndarray, y: np.ndarray, err: np.ndarray | float, minimum: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    t_arr = np.asarray(t, dtype=float)
-    y_arr = np.asarray(y, dtype=float)
+    t_arr = _exact_doubles("t", t)
+    y_arr = _exact_doubles("y", y)
     if t_arr.ndim != 1 or y_arr.shape != t_arr.shape:
         raise ValueError(
             f"t and y must be 1-D and of equal length, got {t_arr.shape} and {y_arr.shape}"
         )
     if t_arr.size < minimum:
         raise ValueError(f"at least {minimum} samples are required, got {t_arr.size}")
-    e_arr = np.asarray(err, dtype=float)
+    e_arr = _exact_doubles("err", err)
     if e_arr.ndim == 0:
         e_arr = np.full(t_arr.shape, float(e_arr))
     if e_arr.shape != t_arr.shape:
@@ -312,6 +356,21 @@ def _check_offset(offset: str) -> None:
 
 def _fractions(values: np.ndarray) -> list[Fraction]:
     return [Fraction(float(v)) for v in values]
+
+
+def _is_double(value: object) -> bool:
+    """A finite Python/NumPy double, or an integer that converts to one exactly.
+
+    Other number types are refused in certificates. Comparing a double with a
+    ``float32`` rounds the double first, so an overstated bound could pass.
+    """
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= 2**53
+
+
+def _is_index(value: object) -> bool:
+    return isinstance(value, int | np.integer) and not isinstance(value, bool)
 
 
 def _float_below(value: Fraction) -> float:
@@ -416,7 +475,7 @@ def verify_mixture_exclusion(
     if ratio is None or ratio <= 1:
         return False
     claimed = exclusion.error_inflation
-    if not (math.isfinite(claimed) and claimed >= 1.0 and Fraction(claimed) <= ratio):
+    if not (_is_double(claimed) and claimed >= 1.0 and Fraction(claimed) <= ratio):
         return False
     return _nonnegative_on_all_mixtures(
         exclusion.weights, _fractions(t_arr), exclusion.offset
@@ -435,7 +494,7 @@ def verify_mixture_witness(
     if len(witness.rates) != len(witness.amplitudes):
         return False
     values = (*witness.rates, *witness.amplitudes, witness.constant)
-    if not all(math.isfinite(v) for v in values):
+    if not all(_is_double(v) for v in values):
         return False
     if any(v < 0.0 for v in (*witness.rates, *witness.amplitudes)):
         return False
@@ -452,7 +511,9 @@ def verify_mixture_witness(
             x_lo, x_hi = _enclose(rate * (t_i - times[0]))
             lo = _DOWN.add(lo, _DOWN.multiply(amplitude, _exp_neg_lower(x_hi)))
             hi = _UP.add(hi, _UP.multiply(amplitude, _exp_neg_upper(x_lo)))
-        if Fraction(lo) < y_i - e_i or Fraction(hi) > y_i + e_i:
+        # Compared as decimals: converting a fully decayed sum such as 1E-43000000
+        # to a fraction would write out all its digits.
+        if lo < _enclose(y_i - e_i)[1] or hi > _enclose(y_i + e_i)[0]:
             return False
     return True
 
@@ -535,11 +596,15 @@ def _propose(
         # sum(separator * y) = objective > 0 for infeasible data; the separator
         # used here has the opposite sign.
         separator = -separator
-        const = solution.x[rates.size : design.shape[1]]
+        # The solver keeps its bounds only to a tolerance. A constant of -1e-11 is
+        # outside the class and the exact checker refuses it, so whether a witness
+        # was found used to depend on the rounding of the CPU at hand.
+        weight = np.maximum(solution.x[: design.shape[1]], 0.0)
+        const = weight[rates.size :]
         best = _Proposal(
             inflation=float(solution.x[-1]) / e_top,
             rates=rates,
-            amplitudes=np.asarray(solution.x[: rates.size]),
+            amplitudes=weight[: rates.size],
             constant=float(const[0] - (const[1] if const.size > 1 else 0.0)),
             separator=separator,
         )
@@ -548,6 +613,46 @@ def _propose(
         if worst.size == 0:
             break
         rates = np.sort(np.concatenate([rates, worst]))
+    return best
+
+
+def _refitted_mixture(
+    proposal: _Proposal, tau: np.ndarray, y: np.ndarray, err: np.ndarray, offset: OffsetMode
+) -> _Proposal | None:
+    """Refit the weights by non-negative least squares while zooming in on the rates.
+
+    The linear program is limited twice: by its solver tolerance, about ``1e-10``
+    of the curve, and by the spacing of its rates, because a true rate between two
+    grid rates is matched only to the square of their distance. Each pass keeps
+    the rates in use and surrounds them with a grid eight times finer. It is the
+    second choice because it minimises the squared and not the largest deviation.
+    """
+    ones = np.ones((tau.size, 1))
+    constant = ones if offset == "nonnegative" else np.hstack([ones, -ones])
+    rates = proposal.rates
+    ratio = 1.25
+    best: _Proposal | None = None
+    for _ in range(5):
+        m = rates.size
+        design = np.hstack([np.exp(-np.outer(tau, rates)), constant])
+        try:
+            x, _ = nnls(design / err[:, None], y / err, maxiter=30 * design.shape[1])
+        except (RuntimeError, ValueError, np.linalg.LinAlgError):
+            break
+        inflation = float(np.abs((design @ x - y) / err).max())
+        if best is None or inflation < best.inflation:
+            best = _Proposal(
+                inflation=inflation,
+                rates=rates,
+                amplitudes=x[:m],
+                constant=float(x[m] - (x[m + 1] if offset == "free" else 0.0)),
+                separator=proposal.separator,
+            )
+        active = rates[x[:m] > 0.0]
+        if inflation <= 0.5 or active.size == 0:
+            break
+        rates = np.unique(np.outer(active, ratio ** (np.arange(-8, 9) / 8.0)))
+        ratio **= 0.125
     return best
 
 
@@ -722,11 +827,12 @@ def assess_nonnegative_mixture(
                     "SEPARATOR_VERIFIED",
                     exclusion=MixtureExclusion(offset, weights, max(1.0, _float_below(ratio))),
                 )
-    for candidate in (
-        proposal,
-        _polished_mixture(proposal, tau, y_unit, e_unit, offset),
-    ):
-        if candidate is None or candidate.inflation > 1.0:
+    # From cheap to expensive; each one succeeds on data where the others do not.
+    for improve in (None, _refitted_mixture, _polished_mixture):
+        candidate = (
+            proposal if improve is None else improve(proposal, tau, y_unit, e_unit, offset)
+        )
+        if candidate is None or not candidate.inflation <= 1.0:
             continue
         used = candidate.amplitudes > 0.0
         witness = MixtureWitness(
@@ -744,10 +850,10 @@ def assess_nonnegative_mixture(
 # Statement 2: sign of the shifted Hankel determinant
 # --------------------------------------------------------------------------
 
-# Grids such as ``np.linspace`` are equidistant only up to rounding. Four times
-# count as equidistant when their steps agree to this many ulp of the largest
-# time; ``err`` is then understood to include the effect of that jitter.
-_EQUIDISTANT_ULPS = 8.0
+# Steepness allowed for between the samples, relative to the steepest secant of
+# the quadruple. Any value above 1 / (1 - delta / h) makes the statement for
+# mixtures unconditional; the rest is room for M2, M3a and M3b curves.
+_SLOPE_MARGIN = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -755,13 +861,20 @@ class HankelWitness:
     """Four equidistant samples whose determinant sign is certified.
 
     ``indices`` are positions in the sample arrays. ``bound`` is a proven bound
-    on ``D = (y0-y1)(y2-y3) - (y1-y2)^2`` over the whole error box: a lower bound
-    ``> 0`` for ``sign = +1``, an upper bound ``< 0`` for ``sign = -1``.
+    on ``D = (y0-y1)(y2-y3) - (y1-y2)^2`` over the whole error box, widened for
+    unequal steps: a lower bound ``> 0`` for ``sign = +1``, an upper bound ``< 0``
+    for ``sign = -1``.
+
+    ``slope_limit`` is infinite when the four times are exactly equidistant.
+    Otherwise the exclusion of M2, M3a and M3b is proven for curves with
+    ``|f'(t)| <= slope_limit`` between the samples, at least 1024 times the
+    steepest secant; that of M0, M1 and mixtures is unconditional either way.
     """
 
     indices: tuple[int, int, int, int]
     sign: Literal[-1, 1]
     bound: float
+    slope_limit: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -769,15 +882,23 @@ class HankelSignReport:
     """Outcome of :func:`assess_hankel_sign`.
 
     ``excluded_models`` names members of the fit hierarchy that cannot have
-    produced the samples (each including an arbitrary constant offset and all
-    real parameter values). ``nonnegative_mixture_excluded`` is ``True`` only on
-    a certified negative sign; ``False`` does not mean "is a mixture".
+    produced the samples, each including an arbitrary constant offset. For M2,
+    M3a and M3b this covers all parameter values whose curve is not steeper than
+    ``slope_limit`` between the samples (infinite: all real parameter values).
+    ``nonnegative_mixture_excluded`` is ``True`` only on a certified negative
+    sign; ``False`` does not mean "is a mixture".
     """
 
     positive: HankelWitness | None
     negative: HankelWitness | None
     excluded_models: tuple[str, ...]
     nonnegative_mixture_excluded: bool
+
+    @property
+    def slope_limit(self) -> float:
+        """Smallest ``slope_limit`` of the witnesses the exclusions rest on."""
+        found = (self.positive, self.negative)
+        return min((w.slope_limit for w in found if w is not None), default=math.inf)
 
 
 def _determinant_lower(y: Sequence[Fraction], e: Sequence[Fraction]) -> Fraction:
@@ -799,18 +920,29 @@ def _determinant_upper(y: Sequence[Fraction], e: Sequence[Fraction]) -> Fraction
     return largest - max(Fraction(0), abs(d[1]) - r[1]) ** 2
 
 
-def _equidistant(t: np.ndarray, idx: Sequence[int]) -> bool:
-    if list(idx) != sorted(set(idx)) or idx[0] < 0 or idx[-1] >= t.size:
-        return False
-    steps = np.diff(t[list(idx)])
-    tol = _EQUIDISTANT_ULPS * float(np.spacing(np.abs(t).max()))
-    return bool(np.ptp(steps) <= tol)
+def _widened_errors(
+    t: Sequence[Fraction], y: Sequence[Fraction], e: Sequence[Fraction]
+) -> tuple[list[Fraction], Fraction | None]:
+    """Error bounds at the equidistant times, and the slope they allow for.
+
+    The equidistant times share the end points with ``t``, so only the two inner
+    samples are widened. ``None`` means exactly equal steps: no widening needed,
+    no condition on the slope.
+    """
+    h = (t[3] - t[0]) / 3
+    shift = [Fraction(0), abs(t[1] - t[0] - h), abs(t[3] - t[2] - h), Fraction(0)]
+    if not any(shift):
+        return list(e), None
+    secant = max(abs(y[k] - y[k + 1]) + e[k] + e[k + 1] for k in range(3)) / h
+    slope = _SLOPE_MARGIN * secant
+    return [v + max(shift) * slope * (s > 0) for v, s in zip(e, shift, strict=True)], slope
 
 
 def _witness_from(
-    idx: Sequence[int], sign: Literal[-1, 1], y: np.ndarray, err: np.ndarray
+    idx: Sequence[int], sign: Literal[-1, 1], t: np.ndarray, y: np.ndarray, err: np.ndarray
 ) -> HankelWitness | None:
-    ys, es = _fractions(y[list(idx)]), _fractions(err[list(idx)])
+    ts, ys, es = (_fractions(v[list(idx)]) for v in (t, y, err))
+    es, slope = _widened_errors(ts, ys, es)
     if sign > 0:
         value = _float_below(_determinant_lower(ys, es))
         proven = value > 0.0
@@ -820,7 +952,8 @@ def _witness_from(
     if not proven:
         return None
     a, b, c, d = (int(i) for i in idx)
-    return HankelWitness((a, b, c, d), sign, value)
+    limit = math.inf if slope is None else _float_below(slope)
+    return HankelWitness((a, b, c, d), sign, value, limit)
 
 
 def verify_hankel_witness(
@@ -832,13 +965,20 @@ def verify_hankel_witness(
     """Re-check a :class:`HankelWitness` against the samples in exact arithmetic."""
     t_arr, y_arr, e_arr = _validated(t, y, err, 4)
     indices: Sequence[int] = witness.indices
-    sign: int = witness.sign
-    if len(indices) != 4 or not _equidistant(t_arr, indices):
+    sign: object = witness.sign
+    limit: object = witness.slope_limit
+    if len(indices) != 4 or not all(_is_index(i) for i in indices):
         return False
-    if sign not in (-1, 1) or not math.isfinite(witness.bound):
+    if list(indices) != sorted(set(indices)):
         return False
-    proven = _witness_from(witness.indices, witness.sign, y_arr, e_arr)
-    if proven is None:
+    if indices[0] < 0 or indices[-1] >= t_arr.size:
+        return False
+    if not _is_index(sign) or sign not in (-1, 1) or not _is_double(witness.bound):
+        return False
+    if not (_is_double(limit) or (isinstance(limit, float) and limit == math.inf)):
+        return False
+    proven = _witness_from(witness.indices, witness.sign, t_arr, y_arr, e_arr)
+    if proven is None or not 0.0 <= witness.slope_limit <= proven.slope_limit:
         return False
     if witness.sign > 0:
         return 0.0 < witness.bound <= proven.bound
@@ -850,42 +990,60 @@ def assess_hankel_sign(
 ) -> HankelSignReport:
     """Search equidistant quadruples for a certified sign of ``D``.
 
-    Every quadruple ``(k, k+m, k+2m, k+3m)`` whose times are equidistant is
-    screened in double precision; the most significant one per sign is then
-    decided in exact arithmetic. One verified quadruple is enough, and because
-    ``err`` bounds all samples jointly, looking at many quadruples needs no
-    multiplicity correction.
+    Every quadruple ``(k, k+m, k+2m, k+3m)`` is screened in double precision and
+    the most significant one per sign is decided in exact arithmetic. Quadruples
+    with exactly equal steps are preferred, because their conclusion holds
+    without a condition on the slope; the others follow with their error bounds
+    widened. One verified quadruple is enough, and because ``err`` bounds all
+    samples jointly, looking at many quadruples needs no multiplicity correction.
 
     Returns empty findings (nothing excluded) when no quadruple is significant or
-    the grid contains no equidistant quadruple.
+    the grid contains no nearly equidistant quadruple.
     """
     t_arr, y_arr, e_arr = _validated(t, y, err, 4)
     n = t_arr.size
-    tol = _EQUIDISTANT_ULPS * float(np.spacing(np.abs(t_arr).max()))
     # Conditioning only; the exact decision uses the raw samples.
     size = max(float(np.abs(y_arr).max()), float(e_arr.max()))
     v, u = y_arr / size, e_arr / size
-    found: dict[int, tuple[float, tuple[int, int, int, int]]] = {}
+    # Best candidate per (sign, steps equal to the last bit).
+    found: dict[tuple[int, bool], tuple[float, tuple[int, int, int, int]]] = {}
     for m in range(1, (n - 1) // 3 + 1):
         k = np.arange(n - 3 * m)
         steps = np.stack([t_arr[k + (j + 1) * m] - t_arr[k + j * m] for j in range(3)])
-        k = k[np.ptp(steps, axis=0) <= tol]
-        if k.size == 0:
-            continue
-        d = [v[k + j * m] - v[k + (j + 1) * m] for j in range(3)]
-        r = [u[k + j * m] + u[k + (j + 1) * m] for j in range(3)]
-        det = d[0] * d[2] - d[1] ** 2
-        noise = np.abs(d[0]) * r[2] + np.abs(d[2]) * r[0] + 2.0 * np.abs(d[1]) * r[1]
-        noise += r[0] * r[2] + r[1] ** 2
-        with np.errstate(divide="ignore", invalid="ignore"):
+        h = steps.mean(axis=0)
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            # Bounds both |t_1 - s_1| / h and |t_2 - s_2| / h up to rounding.
+            jitter = np.maximum(np.abs(steps[0] - h), np.abs(steps[2] - h)) / h
+            d = [v[k + j * m] - v[k + (j + 1) * m] for j in range(3)]
+            r = [u[k + j * m] + u[k + (j + 1) * m] for j in range(3)]
+            wide = _SLOPE_MARGIN * jitter * np.max(np.abs(d) + np.stack(r), axis=0)
+            r = [r[0] + wide, r[1] + 2.0 * wide, r[2] + wide]
+            det = d[0] * d[2] - d[1] ** 2
+            noise = np.abs(d[0]) * r[2] + np.abs(d[2]) * r[0] + 2.0 * np.abs(d[1]) * r[1]
+            noise += r[0] * r[2] + r[1] ** 2
             score = np.where(noise > 0.0, det / noise, 0.0)
-        for sign, pick in ((1, int(np.argmax(score))), (-1, int(np.argmin(score)))):
-            value = sign * float(score[pick])
-            if value > (found[sign][0] if sign in found else 0.0):
-                start = int(k[pick])
-                found[sign] = (value, (start, start + m, start + 2 * m, start + 3 * m))
-    positive = _witness_from(found[1][1], 1, y_arr, e_arr) if 1 in found else None
-    negative = _witness_from(found[-1][1], -1, y_arr, e_arr) if -1 in found else None
+        score = np.where(np.isfinite(score), score, 0.0)
+        equal = np.ptp(steps, axis=0) == 0.0
+        for exact in (True, False):
+            masked = np.where(equal == exact, score, 0.0)
+            for sign, pick in ((1, int(np.argmax(masked))), (-1, int(np.argmin(masked)))):
+                value = sign * float(masked[pick])
+                if value > found.get((sign, exact), (0.0,))[0]:
+                    start = int(k[pick])
+                    found[sign, exact] = (
+                        value,
+                        (start, start + m, start + 2 * m, start + 3 * m),
+                    )
+
+    def decide(sign: Literal[-1, 1]) -> HankelWitness | None:
+        for exact in (True, False):
+            if (sign, exact) in found:
+                witness = _witness_from(found[sign, exact][1], sign, t_arr, y_arr, e_arr)
+                if witness is not None:
+                    return witness
+        return None
+
+    positive, negative = decide(1), decide(-1)
     excluded: set[str] = set()
     if positive is not None:
         excluded |= {"M0", "M1", "M3a", "M3b"}

@@ -26,23 +26,41 @@ epsilon.
 import numpy as np
 from liouscope.fitting import assess_hankel_sign
 
-t = np.linspace(0.0, 10.0, 41)
+t = np.linspace(0.0, 10.0, 41)               # steps of exactly 0.25
 y = 0.5 * np.exp(-t) + 0.5 * np.exp(-0.2 * t)
 
 report = assess_hankel_sign(t, y, err=1e-4)
 print(report.excluded_models)                # ('M0', 'M1', 'M3a', 'M3b')
 print(report.nonnegative_mixture_excluded)   # False
+print(report.slope_limit)                    # inf: no condition on the slope
 ```
 
-This uses quadruples of equidistant samples. A constant offset does not matter,
-and neither does aliasing. Plan at least four equidistant times; on a fully
-irregular grid the function makes no statement.
+This uses quadruples of equidistant samples. A constant offset does not matter.
+Plan at least four equidistant times; on a fully irregular grid the function
+makes no statement.
 
 | Certified sign | Excluded, each with any constant offset |
 |---|---|
 | positive | M0, M1, M3a (Jordan block), M3b (damped oscillation) |
 | negative | M0, M1, every non-negative exponential mixture |
 | both on one curve | the whole hierarchy M0-M3b |
+
+### Choose a step that a double can hold
+
+`np.linspace(0, 10, 80)` has steps of 10/79, which no double represents. Its
+times are equidistant only up to rounding. The function allows for that by
+widening the error bounds a little, and `slope_limit` tells you what the
+conclusion then rests on:
+
+- **`slope_limit` is `inf`:** the steps are exactly equal. The exclusions hold for
+  every parameter value, also for an oscillation much faster than the sampling.
+- **`slope_limit` is finite:** M0, M1 and the mixtures are still excluded without
+  a condition. M2, M3a and M3b are excluded only as far as their curve is nowhere
+  steeper than `slope_limit`, about a thousand times the steepest slope seen in
+  the samples. Steeper curves of these families can pass through the same
+  samples, so no test could remove this condition.
+
+A step such as 0.25 or 0.125 avoids the question.
 
 ## Is the curve a mixture of decays at all?
 
@@ -67,6 +85,11 @@ before any mixture could fit.
 | `UNRESOLVED` | neither was proven, typically because the data sit on the boundary |
 
 Use `offset="free"` when the asymptotic value may be negative.
+
+Pass times as they are, not rounded. Input that a double cannot hold exactly,
+such as clock readings in nanoseconds since 1970, is refused, because the rounding
+alone can bend a clean exponential into an "impossible" curve. Subtract the first
+time while the values are still integers.
 
 A third party can re-check a certificate from the samples alone with
 `verify_mixture_exclusion`, `verify_mixture_witness` or `verify_hankel_witness`.
@@ -127,6 +150,8 @@ print(kms_detailed_balance_defect(L, sigma))   # 0 for detailed balance, here ab
   mixture-shaped curves.
 - `kms_*` need a full-rank steady state and raise otherwise.
 - The tests see the sampled window only.
+- Detailed balance forbids slower-than-gap relaxation in the KMS norm, not in
+  trace distance; see {doc}`../explanation/f5-reversible-control-family`.
 
 Background: complete monotonicity is Bernstein's characterisation of Laplace
 transforms of positive measures. The same constraint is used statistically for

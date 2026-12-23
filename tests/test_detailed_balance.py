@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -153,6 +155,33 @@ def test_trace_distance_can_fail_the_mixture_test_under_detailed_balance() -> No
     assert _status(kms_overlap(states, sigma)) == "COMPATIBLE"
 
 
+def test_gap_envelope_holds_in_the_kms_norm_but_not_in_trace_distance() -> None:
+    """Detailed balance forbids slower-than-gap decay in the KMS norm only.
+
+    In trace distance two modes can cancel in the initial deviation and stop doing
+    so once the faster one is gone. "Provably no phantom relaxation" is therefore a
+    statement about a norm.
+    """
+    p = np.array([0.19, 0.36, 0.45])
+    k = np.array([[0.0, 1.7, 0.14], [1.7, 0.0, 1.14], [0.14, 1.14, 0.0]])
+    ops, rates = [], []
+    for a, b in itertools.permutations(range(3), 2):
+        op = np.zeros((3, 3), dtype=complex)
+        op[a, b] = 1.0
+        ops.append(op)
+        rates.append(k[a, b] * np.sqrt(p[a] / p[b]))
+    L, sigma = build_liouvillian(np.zeros((3, 3)), ops, rates), np.diag(p).astype(complex)
+    assert kms_detailed_balance_defect(L, sigma) < 1e-14
+    gap = np.sort(-np.linalg.eigvals(L).real)[1]
+    t = np.linspace(0.0, 6.0 / gap, 40)
+    states = _evolve(L, np.diag([0.4, 0.37, 0.23]).astype(complex), t)
+    kms = np.sqrt(kms_chi_squared(states, sigma)) * np.exp(gap * t)
+    trace = np.array([trace_distance(r, sigma) for r in states]) * np.exp(gap * t)
+    assert np.all(kms <= kms[0] * (1.0 + 1e-9))
+    assert trace.max() > 1.1 * trace[0]
+    assert trace.max() <= 0.5 * kms[0]
+
+
 def test_defect_is_independent_of_the_time_unit() -> None:
     L = _cycle(3.0, 1.0)
     base = kms_detailed_balance_defect(L, np.eye(3) / 3.0)
@@ -182,6 +211,13 @@ def test_invalid_reference_states_are_refused() -> None:
         kms_chi_squared(mixed, np.ones((2, 3)))
     with pytest.raises(ValueError, match="finite"):
         kms_chi_squared(mixed, np.full((2, 2), np.nan))
+    # A trajectory reshaped along the wrong axes is not a sequence of states.
+    skew = np.array([[0.5, 0.2], [0.1, 0.5]])
+    for states, sigma in ((skew, mixed), (mixed, skew), (np.stack([mixed, skew]), mixed)):
+        with pytest.raises(ValueError, match="Hermitian"):
+            kms_chi_squared(states, sigma)
+    with pytest.raises(ValueError, match="states must be finite"):
+        kms_overlap(np.full((3, 2, 2), np.inf), mixed)
     with pytest.raises(ValueError, match="do not match"):
         kms_chi_squared(np.eye(3) / 3.0, mixed)
     with pytest.raises(ValueError, match="n_times"):
