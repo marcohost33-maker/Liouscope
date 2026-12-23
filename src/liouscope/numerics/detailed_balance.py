@@ -1,41 +1,64 @@
-r"""KMS detailed balance: operator defect and the matching relaxation observable.
+r"""KMS symmetry of a generator and the relaxation curves that test it.
 
 ``claim_status: pending`` (KANON anchor ``RESEARCH-LIOUSCOPE``). Opt-in; not
 used by :func:`liouscope.diagnose`.
 
-A generator with full-rank steady state ``sigma`` satisfies KMS detailed balance
-when its Heisenberg form is self-adjoint for
-``<A, B> = Tr(sigma^{1/2} A^dag sigma^{1/2} B)``. GNS detailed balance is
-stronger and implies it. In that case, with ``delta_t = rho_t - sigma``, both
+Take a full-rank steady state ``sigma``, ``delta_t = rho_t - sigma`` and the KMS
+inner product ``<X, Y> = Tr[X^dag sigma^{-1/2} Y sigma^{-1/2}]``. Two curves of one
+trajectory are used here:
 
 .. math::
 
-    C(t) = \mathrm{Tr}\!\left[\delta_0\,\sigma^{-1/2}\delta_t\,\sigma^{-1/2}\right]
-         = \sum_j c_j\, e^{-\lambda_j t},
-    \qquad
-    \chi^2(t) = \mathrm{Tr}\!\left[\delta_t\,\sigma^{-1/2}\delta_t\,\sigma^{-1/2}\right]
-              = \sum_j c_j\, e^{-2\lambda_j t}
+    C(t) = \langle \delta_0, \delta_t \rangle
+    \quad\text{(overlap)}, \qquad
+    \chi^2(t) = \langle \delta_t, \delta_t \rangle
+    \quad\text{(chi-squared)}.
 
-with ``c_j >= 0`` and ``lambda_j >= 0`` are non-negative mixtures of real
-exponentials at the generator's own decay rates (once and twice): no harmonics,
-no sign changes, no oscillation. A verified ``EXCLUDED`` from
-:func:`liouscope.fitting.mixture_certificate.assess_nonnegative_mixture` on
-either curve therefore proves that the dynamics violates KMS (hence also GNS)
-detailed balance with respect to ``sigma``. The converse does not hold: a
-mixture-shaped curve is compatible with broken detailed balance.
+What they must look like depends on the generator:
 
-Relative entropy (D6) and trace distance do not have this property. Both are
-non-linear in the state, and reversible generators exist for which either curve
-is *not* a non-negative mixture.
+* **KMS symmetric** (self-adjoint for this inner product): ``C`` is
+  ``sum_j c_j exp(-lambda_j t)`` and ``chi^2`` is ``sum_j c_j exp(-2 lambda_j t)``
+  with ``c_j >= 0`` and the generator's own rates ``lambda_j``. Both are
+  non-negative mixtures.
+* **KMS normal** (it commutes with its adjoint for this inner product): only
+  ``chi^2`` must be a non-negative mixture. This includes every thermal generator
+  *with its own Hamiltonian*, ``-i[H, .] + D`` with ``D`` KMS symmetric and
+  commuting with ``[H, .]``, as in the Davies weak-coupling limit. There the
+  overlap oscillates with the Bohr frequencies although the system is in perfect
+  contact with one bath.
+* **Otherwise** neither curve is restricted.
+
+A verified ``EXCLUDED`` from
+:func:`liouscope.fitting.mixture_certificate.assess_nonnegative_mixture` therefore
+proves "not KMS symmetric" on the overlap and "not KMS normal" on chi-squared. Only
+the second one also rules out a thermal generator whose Hamiltonian acts. The
+converse does not hold: a mixture-shaped curve is compatible with anything.
+
+"Detailed balance" is not used as a synonym for either property. In the sense of
+Alicki and of Frigerio, Gorini, Kossakowski and Verri it allows a Hamiltonian that
+commutes with ``sigma``, so it does not imply KMS symmetry; and for a degenerate
+``sigma`` that Hamiltonian need not commute with the dissipator, so it does not
+imply KMS normality either (resonantly driven dephasing, ``sigma = I/2``).
+
+Relative entropy (D6) and trace distance are not restricted even for a KMS
+symmetric generator. Both are non-linear in the state, and examples exist for which
+either curve is *not* a non-negative mixture.
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
 from .._consts import EPS_HERMITICITY
 
-__all__ = ["kms_chi_squared", "kms_detailed_balance_defect", "kms_overlap"]
+__all__ = [
+    "kms_chi_squared",
+    "kms_detailed_balance_defect",
+    "kms_normality_defect",
+    "kms_overlap",
+]
 
 
 def _require_hermitian(name: str, matrices: np.ndarray) -> None:
@@ -125,8 +148,9 @@ def kms_overlap(states: np.ndarray, sigma: np.ndarray) -> np.ndarray:
 
     ``C(t) = Tr[(rho_0-sigma) sigma^{-1/2} (rho_t-sigma) sigma^{-1/2}]`` for a
     trajectory ``states`` of shape ``(n_times, d, d)`` whose first entry is the
-    initial state. Under KMS detailed balance ``C(t) = sum_j c_j exp(-lambda_j t)``
-    with ``c_j >= 0`` and ``C(2 t) = chi^2(t)``.
+    initial state. For a KMS symmetric generator ``C(t) = sum_j c_j exp(-lambda_j t)``
+    with ``c_j >= 0`` and ``C(2 t) = chi^2(t)``. A Hamiltonian makes it oscillate, also
+    in thermal equilibrium; use :func:`kms_chi_squared` when one may be present.
 
     It sees more than :func:`kms_chi_squared`: a generator that is normal for the
     KMS form (a biased cycle with uniform steady state, say) rotates the deviation
@@ -140,14 +164,11 @@ def kms_overlap(states: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     return out
 
 
-def kms_detailed_balance_defect(L_super: np.ndarray, sigma: np.ndarray) -> float:
-    r"""Relative KMS detailed-balance defect of a column-stacked generator.
+def _kms_coordinates(L_super: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+    """``W^{-1} L W`` with ``W = conj(sigma)^{1/4} (x) sigma^{1/4}``.
 
-    With ``W = conj(sigma)^{1/4} (x) sigma^{1/4}`` the generator is KMS symmetric
-    if and only if ``S = W^{-1} L W`` is Hermitian. Returned is
-    ``||S - S^dag||_F / (2 ||S||_F)``: 0 for detailed balance, 1 for a purely
-    anti-symmetric ``S``; independent of the time unit. A value at rounding level
-    has to be read against ``eps * cond(W)``.
+    In these coordinates the KMS inner product is the Euclidean one: the generator
+    is KMS symmetric iff the result is Hermitian and KMS normal iff it is normal.
     """
     op = np.asarray(L_super)
     ref = np.asarray(sigma)
@@ -155,10 +176,56 @@ def kms_detailed_balance_defect(L_super: np.ndarray, sigma: np.ndarray) -> float
     d = ref.shape[0]
     if op.shape != (d * d, d * d):
         raise ValueError(f"L_super has shape {op.shape}, expected {(d * d, d * d)}")
+    if not np.isfinite(op).all():
+        raise ValueError("L_super must be finite")
+    # Neither defect depends on the time unit, so a unit scale costs nothing and
+    # keeps the squares below from overflowing or vanishing.
+    scale = float(np.abs(op).max())
+    if scale > 0.0:
+        op = op / scale
     root = (evecs * evals**0.25) @ evecs.conj().T
     inverse = (evecs * evals**-0.25) @ evecs.conj().T
-    sym = np.kron(inverse.conj(), inverse) @ op @ np.kron(root.conj(), root)
+    out: np.ndarray = np.kron(inverse.conj(), inverse) @ op @ np.kron(root.conj(), root)
+    return out
+
+
+def kms_detailed_balance_defect(L_super: np.ndarray, sigma: np.ndarray) -> float:
+    r"""Relative deviation of a column-stacked generator from KMS symmetry.
+
+    With ``W = conj(sigma)^{1/4} (x) sigma^{1/4}`` the generator is KMS symmetric
+    if and only if ``S = W^{-1} L W`` is Hermitian. Returned is
+    ``||S - S^dag||_F / (2 ||S||_F)``: 0 for KMS symmetry, 1 for a purely
+    anti-symmetric ``S``; independent of the time unit. A value at rounding level
+    has to be read against ``eps * cond(W)``.
+
+    A Hamiltonian contributes to this number even in thermal equilibrium. Whether it
+    is only that is answered by :func:`kms_normality_defect`.
+    """
+    sym = _kms_coordinates(L_super, sigma)
     norm = float(np.linalg.norm(sym))
     if norm == 0.0:
         return 0.0
     return float(np.linalg.norm(sym - sym.conj().T)) / (2.0 * norm)
+
+
+def kms_normality_defect(L_super: np.ndarray, sigma: np.ndarray) -> float:
+    r"""Relative deviation of a column-stacked generator from KMS normality.
+
+    Returned is ``||[S, S^dag]||_F / (sqrt(2) ||S||_F^2)`` with ``S`` as in
+    :func:`kms_detailed_balance_defect`: between 0 and 1, independent of the time
+    unit, 0 if and only if the KMS-symmetric and the anti-symmetric part of the
+    generator commute. Then :func:`kms_chi_squared` is a non-negative mixture for
+    every initial state, and the KMS-symmetrised gap D2b equals the gap D1 whenever
+    the steady state is unique.
+
+    Zero does *not* mean that nothing relaxes more slowly than the gap says. That
+    holds in the KMS norm; the trace distance can lag behind it by up to
+    ``ln(1 / lambda_min(sigma)) / (2 D1)``, which grows with the system for a steady
+    state that is localised at an edge.
+    """
+    sym = _kms_coordinates(L_super, sigma)
+    norm = float(np.linalg.norm(sym))
+    if norm == 0.0:
+        return 0.0
+    commutator = sym @ sym.conj().T - sym.conj().T @ sym
+    return float(np.linalg.norm(commutator)) / (math.sqrt(2.0) * norm * norm)

@@ -1,4 +1,4 @@
-"""KMS detailed balance and the curves from which its violation can be proven."""
+"""KMS symmetry and normality, and the curves from which their violation can be proven."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from liouscope.numerics.adjoint import gram_adjoint
 from liouscope.numerics.detailed_balance import (
     kms_chi_squared,
     kms_detailed_balance_defect,
+    kms_normality_defect,
     kms_overlap,
 )
 
@@ -87,14 +88,103 @@ def test_reversible_generators_have_no_defect_and_mixture_shaped_curves(seed: in
 
 
 @pytest.mark.parametrize("seed", range(5))
-def test_a_hamiltonian_breaks_the_balance_and_the_overlap_proves_it(seed: int) -> None:
+def test_a_commuting_hamiltonian_shows_in_the_overlap_but_not_in_chi_squared(seed: int) -> None:
+    """Thermal generator with its own Hamiltonian: KMS normal, not KMS symmetric.
+
+    Only the chi-squared curve may be read as "not a thermal generator".
+    """
     L, sigma, U, rho0 = _reversible(seed)
-    H = U @ np.diag([0.0, 0.8, 1.9]) @ U.conj().T  # commutes with sigma
+    H = U @ np.diag([0.0, 0.8, 1.9]) @ U.conj().T  # commutes with sigma and with [D, .]
     L = L + build_liouvillian(H, [], [])
     np.testing.assert_allclose(steady_state(L), sigma, atol=1e-10)
     assert kms_detailed_balance_defect(L, sigma) > 1e-2
+    assert kms_normality_defect(L, sigma) < 1e-13
     states = _evolve(L, rho0, T)
     assert _status(kms_overlap(states, sigma)) == "EXCLUDED"
+    assert _status(kms_chi_squared(states, sigma)) == "COMPATIBLE"
+
+
+def test_a_thermal_qubit_in_equilibrium_has_an_oscillating_overlap() -> None:
+    """``C(t)`` of a coherence is ``exp(-Gamma t) cos(omega t)`` times a constant."""
+    omega, down, up = 1.5, 1.3, 0.3
+    L = build_liouvillian(0.5 * omega * np.diag([1.0, -1.0]), [LOWER, LOWER.conj().T], [down, up])
+    sigma = np.diag([down, up]).astype(complex) / (down + up)
+    rho0 = sigma + 0.4 * (LOWER + LOWER.conj().T)
+    states = _evolve(L, rho0, T)
+    decay = np.exp(-0.5 * (down + up) * T)
+    overlap, chi2 = kms_overlap(states, sigma), kms_chi_squared(states, sigma)
+    np.testing.assert_allclose(overlap / overlap[0], decay * np.cos(omega * T), atol=1e-10)
+    np.testing.assert_allclose(chi2 / chi2[0], decay**2, atol=1e-10)
+    assert _status(overlap) == "EXCLUDED"
+    assert _status(chi2) == "COMPATIBLE"
+
+
+def test_a_hamiltonian_commuting_with_a_degenerate_state_can_still_break_normality() -> None:
+    """Resonantly driven dephasing: ``[H, sigma] = 0`` for ``sigma = I/2``, a symmetric
+    dissipator, hence detailed balance in the sense of Alicki. Not KMS normal.
+    """
+    H = 0.6 * (LOWER + LOWER.conj().T)
+    L = build_liouvillian(H, [np.diag([1.0, -1.0]).astype(complex)], [0.4])
+    sigma = np.eye(2) / 2.0
+    np.testing.assert_allclose(steady_state(L), sigma, atol=1e-10)
+    assert kms_normality_defect(L, sigma) > 0.1
+    states = _evolve(L, np.diag([0.98, 0.02]).astype(complex), T)
+    assert _status(kms_chi_squared(states, sigma)) == "EXCLUDED"
+
+
+def _hopping_chain(n: int, right: float, left: float) -> tuple[np.ndarray, np.ndarray]:
+    """Incoherent biased hopping on an open chain: ``(L, sigma)``, both exact."""
+    ops, rates = [], []
+    for i in range(n - 1):
+        op = np.zeros((n, n), dtype=complex)
+        op[i + 1, i] = 1.0
+        ops += [op, op.T.copy()]
+        rates += [right, left]
+    weight = (right / left) ** np.arange(n)
+    return build_liouvillian(np.zeros((n, n)), ops, rates), np.diag(weight / weight.sum()) + 0j
+
+
+def test_kms_symmetry_does_not_exclude_a_delay_that_grows_with_the_system() -> None:
+    """Skin-effect chain: ``D2b = D1`` exactly, and the trace distance lags ever longer.
+
+    This refutes "no F5 label when D2b = D1" as a decision rule. The KMS weight
+    ``sigma^{-1/2}`` is exponentially large at the far end of the chain and hides
+    the delay that the trace distance shows.
+    """
+    delays = []
+    for n in (3, 5, 7):
+        L, sigma = _hopping_chain(n, 1.0, 0.1)
+        assert kms_detailed_balance_defect(L, sigma) < 1e-10
+        assert kms_normality_defect(L, sigma) < 1e-10
+        gap = float(np.sort(-np.linalg.eigvals(L).real)[1])
+        assert kms_gap(L, sigma) == pytest.approx(gap, rel=1e-6)
+        start = np.zeros((n, n), dtype=complex)
+        start[0, 0] = 1.0  # opposite end of the edge at which sigma sits
+        t = np.linspace(0.0, 12.0 / gap, 60)
+        distance = np.array([trace_distance(r, sigma) for r in _evolve(L, start, t)])
+        delays.append(float(np.max(np.log(distance / distance[0]) + gap * t)))
+        # The bound that KMS symmetry does give, and that grows with n as well.
+        assert delays[-1] <= 0.5 * np.log(1.0 / sigma[0, 0].real)
+    assert delays[0] < 0.5
+    assert np.all(np.diff(delays) > 1.0)
+
+
+def test_the_normality_defect_is_a_bounded_unit_free_number() -> None:
+    shift = np.zeros((4, 4))
+    shift[0, 1] = 1.0  # ||[S, S^T]|| = sqrt(2) ||S||^2: the largest possible value
+    mixed = np.eye(2) / 2.0
+    assert kms_normality_defect(shift, mixed) == pytest.approx(1.0)
+    assert kms_normality_defect(0.0 * shift, mixed) == 0.0
+    H = 0.6 * (LOWER + LOWER.conj().T)
+    L = build_liouvillian(H, [LOWER], [1.0])
+    sigma = steady_state(L)
+    base = kms_normality_defect(L, sigma)
+    assert 0.05 < base < 1.0
+    for c in (1e-200, 1e200):
+        assert kms_normality_defect(c * L, sigma) == pytest.approx(base)
+        assert kms_detailed_balance_defect(c * L, sigma) == pytest.approx(
+            kms_detailed_balance_defect(L, sigma)
+        )
 
 
 def test_the_defect_agrees_with_the_gram_adjoint() -> None:
@@ -244,3 +334,6 @@ def test_invalid_reference_states_are_refused() -> None:
         kms_overlap(mixed, mixed)
     with pytest.raises(ValueError, match="expected"):
         kms_detailed_balance_defect(np.zeros((9, 9)), mixed)
+    for check in (kms_detailed_balance_defect, kms_normality_defect):
+        with pytest.raises(ValueError, match="L_super must be finite"):
+            check(np.full((4, 4), np.nan), mixed)
