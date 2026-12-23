@@ -40,7 +40,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     detailed balance, for which slower-than-gap relaxation is excluded by theorem
     in the KMS norm. On 24 systems of the calibration split A10/F5 is assigned to
     0 at rate factors up to 0.1, to 17 at 1 and to 22 from 10 upwards. This is a
-    measurement; no threshold is changed and no holdout system was evaluated. See
+    measurement; no threshold is changed and no holdout system was evaluated. On
+    the whole family the reported KMS gap D2b equals D1, which rules out
+    slower-than-gap decay in the KMS norm for any generator and has no unit; it is
+    recorded as a candidate rule for the study. See
     `docs/explanation/f5-reversible-control-family.md`.
   - How-to: `docs/how-to/relaxation-shape-certificates.md`.
 

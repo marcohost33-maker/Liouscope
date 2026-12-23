@@ -102,7 +102,7 @@ from itertools import product
 from typing import Literal
 
 import numpy as np
-from scipy.optimize import least_squares, linprog, nnls
+from scipy.optimize import least_squares, linprog
 
 OffsetMode = Literal["nonnegative", "free"]
 MixtureStatus = Literal["EXCLUDED", "COMPATIBLE", "UNRESOLVED"]
@@ -303,9 +303,12 @@ def _exact_doubles(name: str, values: np.ndarray | float) -> np.ndarray:
     imaginary part or rounding an extended-precision value would silently turn it
     into a statement about other samples.
     """
-    if np.ma.isMaskedArray(values):
+    # ``asanyarray`` first: an object whose ``__array__`` returns a masked array
+    # would lose its mask in ``asarray`` without a trace.
+    raw = np.asanyarray(values)
+    if np.ma.isMaskedArray(raw):
         raise ValueError(f"{name} is a masked array; pass the valid samples only")
-    raw = np.asarray(values)
+    raw = np.asarray(raw)
     if raw.dtype.kind not in "iuf":
         raise ValueError(f"{name} must be real numbers, got dtype {raw.dtype}")
     out: np.ndarray = raw.astype(float)
@@ -616,6 +619,67 @@ def _propose(
     return best
 
 
+def _nonnegative_least_squares(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Lawson-Hanson active-set method for almost equal columns.
+
+    Not ``scipy.optimize.nnls``: in SciPy 1.13, a supported version, it works on the
+    normal equations and may never return for such columns.
+
+    The residual is computed by projection off the span of the columns in use. In
+    ``b - a @ x`` rounding leaves a remainder inside that span, and it hides the
+    small gain of a column that differs from them only in the sixth digit. The
+    number of steps is limited; the limit may cost optimality, which the caller
+    does not rely on.
+    """
+    n = a.shape[1]
+    size = np.linalg.norm(a, axis=0)
+    a = a / size
+    x = np.zeros(n)
+    free = np.zeros(n, dtype=bool)
+    refused = np.zeros(n, dtype=bool)
+    best = math.inf
+    for _ in range(3 * n):
+        q = np.linalg.qr(a[:, free])[0]
+        rest = b
+        for _ in range(2):  # once more against the rounding of the first pass
+            rest = rest - q @ (q.T @ rest)
+        gain = np.where(free | refused, 0.0, a.T @ rest)
+        entering = int(np.argmax(gain))
+        if not gain[entering] > 0.0:
+            break
+        trial_free = free.copy()
+        trial_free[entering] = True
+        weights = x.copy()
+        while trial_free.any():
+            used = np.flatnonzero(trial_free)
+            q, r = np.linalg.qr(a[:, used])
+            target = np.linalg.solve(r, q.T @ b)
+            if not np.isfinite(target).all():  # numerically dependent: refuse
+                weights[:] = 0.0
+                trial_free[:] = False
+                break
+            if target.min() > 0.0:
+                weights[:] = 0.0
+                weights[used] = target
+                break
+            # Walk towards the target until the first weight reaches zero.
+            now = weights[used]
+            down = target <= 0.0
+            step = np.full(used.size, math.inf)
+            step[down] = np.where(now[down] > 0.0, now[down] / (now[down] - target[down]), 0.0)
+            leaving = int(np.argmin(step))
+            weights[used] = np.maximum(now + step[leaving] * (target - now), 0.0)
+            weights[used[leaving]] = 0.0
+            trial_free[used[leaving]] = False
+        residual = float(np.linalg.norm(b - a @ weights))
+        if residual < best:
+            x, free, best = weights, trial_free, residual
+            refused[:] = False
+        else:
+            refused[entering] = True
+    return np.asarray(x / size)
+
+
 def _refitted_mixture(
     proposal: _Proposal, tau: np.ndarray, y: np.ndarray, err: np.ndarray, offset: OffsetMode
 ) -> _Proposal | None:
@@ -629,16 +693,18 @@ def _refitted_mixture(
     """
     ones = np.ones((tau.size, 1))
     constant = ones if offset == "nonnegative" else np.hstack([ones, -ones])
-    rates = proposal.rates
-    ratio = 1.25
+    active = proposal.rates
+    offsets = np.zeros(1)
     best: _Proposal | None = None
-    for _ in range(5):
+    for zoom in range(6):
+        rates = np.unique(np.outer(active, np.exp(offsets)))
+        offsets = 0.22 * 8.0**-zoom * np.arange(-8, 9) / 8.0
         m = rates.size
         design = np.hstack([np.exp(-np.outer(tau, rates)), constant])
         try:
-            x, _ = nnls(design / err[:, None], y / err, maxiter=30 * design.shape[1])
-        except (RuntimeError, ValueError, np.linalg.LinAlgError):
-            break
+            x = _nonnegative_least_squares(design / err[:, None], y / err)
+        except np.linalg.LinAlgError:
+            continue
         inflation = float(np.abs((design @ x - y) / err).max())
         if best is None or inflation < best.inflation:
             best = _Proposal(
@@ -648,11 +714,10 @@ def _refitted_mixture(
                 constant=float(x[m] - (x[m + 1] if offset == "free" else 0.0)),
                 separator=proposal.separator,
             )
-        active = rates[x[:m] > 0.0]
-        if inflation <= 0.5 or active.size == 0:
+        used = rates[x[:m] > 0.0]
+        if inflation <= 0.5 or used.size == 0:
             break
-        rates = np.unique(np.outer(active, ratio ** (np.arange(-8, 9) / 8.0)))
-        ratio **= 0.125
+        active = used
     return best
 
 

@@ -23,7 +23,8 @@ script therefore also *measures* the trace distance against the gap envelope.
 The draws are random generators with detailed balance (three and four levels in
 alternation, rotated basis, so the steady state carries coherences). Both
 premises are verified on every draw, then the full pipeline runs in seven rate
-units and the F5 labels are counted.
+units and the F5 labels are counted. The reported KMS gap D2b is compared with the
+gap D1 as well: ``D2b = D1`` implies premise 2 for any generator.
 
 Split: every system has an index and its own random stream. Even indices are the
 calibration split. Odd indices are the holdout split, which the preregistration
@@ -99,6 +100,7 @@ class Measurement:
     defect: float  # premise 1: relative KMS detailed-balance defect
     kms_ratio: float  # premise 2: largest KMS norm / gap envelope for t > 0, at most 1
     trace_ratio: float  # the same for the trace distance; measured, not proven
+    gap_mismatch: float  # largest |D2b / D1 - 1| over the rate factors
     labels: tuple[tuple[str, str, str], ...]  # (class, family, verdict) per rate factor
 
 
@@ -108,12 +110,14 @@ def measure(index: int) -> Measurement:
     t_ref = np.linspace(*REFERENCE_GRID)
     labels = []
     gap = float("nan")
+    mismatch = 0.0
     for c in RATE_FACTORS:
         report = diagnose(
             c * generator, rho_initial=rho0, t_grid=t_ref / c, bootstrap_B=20, seed=1
         )
         cls = report.classification
         labels.append((cls.a_class, cls.f_family, cls.verdict))
+        mismatch = max(mismatch, abs(report.spectral.kms_gap / report.spectral.gap - 1.0))
         if c == 1.0:
             gap = report.spectral.gap
     # Compare only while the deviation is far above the propagation error.
@@ -127,6 +131,7 @@ def measure(index: int) -> Measurement:
         defect=kms_detailed_balance_defect(generator, sigma),
         kms_ratio=float(np.max((kms / (kms[0] * envelope))[seen])),
         trace_ratio=float(np.max((trace / (trace[0] * envelope))[seen])),
+        gap_mismatch=mismatch,
         labels=tuple(labels),
     )
 
@@ -139,6 +144,7 @@ def main() -> None:
     print(f"premise 1  largest detailed-balance defect         {max(r.defect for r in results):.1e}")
     print(f"premise 2  largest KMS norm / gap envelope, t > 0  {max(r.kms_ratio for r in results):.6f}")
     print(f"measured   largest trace distance / gap envelope   {max(r.trace_ratio for r in results):.6f}")
+    print(f"measured   largest |D2b / D1 - 1|, all factors     {max(r.gap_mismatch for r in results):.1e}")
     for column, c in enumerate(RATE_FACTORS):
         count = Counter(r.labels[column] for r in results)
         fired = sum(v for (_, family, _), v in count.items() if family == "F5")

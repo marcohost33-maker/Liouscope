@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from liouscope.diagnostics.relaxation import _evolve
+from liouscope.diagnostics.spectral import kms_gap
 from liouscope.numerics.detailed_balance import (
     kms_chi_squared,
     kms_detailed_balance_defect,
@@ -33,6 +34,7 @@ def test_the_label_premises_hold(index: int) -> None:
     rates = np.linalg.eigvals(L)
     assert np.abs(rates.imag).max() <= 1e-10 * norm
     gap = np.sort(-rates.real)[1]
+    assert kms_gap(L, sigma) == pytest.approx(gap, rel=1e-10)
     t = np.linspace(0.0, 5.0 / gap, 30)
     ratio = np.sqrt(kms_chi_squared(_evolve(L, rho0, t), sigma)) * np.exp(gap * t)
     assert np.all(ratio <= ratio[0] * (1.0 + 1e-9))

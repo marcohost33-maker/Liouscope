@@ -66,6 +66,25 @@ should not depend on the rate factor. It does in 22 of 24 systems. The family ad
 one thing that a pure unit test cannot show: false F5 labels already at rate
 factor 1, not only at extreme units.
 
+## A candidate for the decision rule: D2b against D1
+
+The report already contains a quantity that settles the question for this family.
+D2b, the KMS-symmetrised gap, bounds the KMS norm of *every* generator with a
+full-rank steady state, with or without detailed balance:
+`||rho_t - sigma||_KMS <= exp(-D2b t) ||rho_0 - sigma||_KMS`. D2b is never larger
+than D1. If the two are equal, slower-than-gap relaxation is impossible in that
+norm. The ratio `D2b / D1` has no unit.
+
+On all 24 calibration systems and all rate factors `D2b / D1` is 1 up to rounding
+(largest deviation `5e-15`). For random generators without detailed balance D2b is
+clearly smaller than D1; `tests/test_detailed_balance.py` checks that, and the
+bound itself.
+
+This suggests a veto: no F5 label when `D2b = D1` up to rounding. It is a proposal
+for the study, not a change. The converse does not hold: `D2b < D1` permits
+slower-than-gap relaxation, it does not show it. The veto also inherits the
+restriction to the KMS norm described above.
+
 ## Order of events
 
 An earlier version of the script used 60 other systems (three levels, rate units
@@ -81,6 +100,8 @@ adopted there:
 
 1. add N6 to the family table and record the addition in the deviations log, with
    this page as the reason and *before* the rule is frozen;
-2. let the harness call `reversible_generator(index)` and keep the random stream;
-3. evaluate at least 60 holdout systems, once, after the freeze. Zero false labels
-   on 60 systems bound the true rate by about 5 % at 95 % confidence.
+2. decide before the freeze whether the D2b veto becomes a candidate rule;
+3. let the harness call `reversible_generator(index)` and keep the random stream;
+4. evaluate at least 60 holdout systems, once, after the freeze. Zero false labels
+   on 60 systems bound the true rate by 4.9 % (exact one-sided 95 % limit,
+   `1 - 0.05^(1/60)`).

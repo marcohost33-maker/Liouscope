@@ -9,6 +9,7 @@ import pytest
 
 from liouscope import build_liouvillian, steady_state
 from liouscope.diagnostics.relaxation import _evolve, relative_entropy, trace_distance
+from liouscope.diagnostics.spectral import kms_gap
 from liouscope.fitting.mixture_certificate import (
     assess_hankel_sign,
     assess_nonnegative_mixture,
@@ -180,6 +181,25 @@ def test_gap_envelope_holds_in_the_kms_norm_but_not_in_trace_distance() -> None:
     assert np.all(kms <= kms[0] * (1.0 + 1e-9))
     assert trace.max() > 1.1 * trace[0]
     assert trace.max() <= 0.5 * kms[0]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_kms_gap_bounds_the_kms_norm_of_any_generator(seed: int) -> None:
+    """``||rho_t - sigma||_KMS <= exp(-D2b t) ||rho_0 - sigma||_KMS`` needs no detailed
+    balance. Hence D2b = D1 rules out slower-than-gap decay in this norm, and
+    without detailed balance D2b < D1 leaves room for it.
+    """
+    rng = np.random.default_rng([208, seed])
+    ops = [rng.normal(size=(3, 3)) + 1j * rng.normal(size=(3, 3)) for _ in range(2)]
+    H = rng.normal(size=(3, 3))
+    L = build_liouvillian(H + H.T, ops, [1.0, 1.0])
+    sigma = steady_state(L)
+    gap = np.sort(-np.linalg.eigvals(L).real)[1]
+    symmetrised = kms_gap(L, sigma)
+    assert 0.0 < symmetrised < 0.99 * gap
+    t = np.linspace(0.0, 4.0 / gap, 40)
+    norm = np.sqrt(kms_chi_squared(_evolve(L, np.diag([1.0, 0.0, 0.0]) + 0j, t), sigma))
+    assert np.all(norm <= norm[0] * np.exp(-symmetrised * t) * (1.0 + 1e-7))
 
 
 def test_defect_is_independent_of_the_time_unit() -> None:

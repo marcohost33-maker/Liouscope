@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scipy.optimize import nnls
 
 from liouscope.fitting import mixture_certificate as mc
 from liouscope.fitting.mixture_certificate import (
@@ -681,8 +682,14 @@ def test_a_conversion_that_changes_the_samples_is_refused(y: np.ndarray) -> None
 
 def test_masked_samples_are_refused() -> None:
     y = np.ma.masked_array(np.exp(-UNIFORM), mask=UNIFORM > 9.0)
-    with pytest.raises(ValueError, match="masked"):
-        assess_nonnegative_mixture(UNIFORM, y, 1e-3)
+
+    class Wrapper:
+        def __array__(self, dtype: object = None, copy: object = None) -> np.ndarray:
+            return y
+
+    for samples in (y, Wrapper()):
+        with pytest.raises(ValueError, match="masked"):
+            assess_nonnegative_mixture(UNIFORM, samples, 1e-3)
 
 
 def test_integer_times_beyond_2_53_cannot_fake_an_exclusion() -> None:
@@ -697,6 +704,34 @@ def test_integer_times_beyond_2_53_cannot_fake_an_exclusion() -> None:
 def test_lossless_conversions_are_accepted() -> None:
     y32 = np.exp(-UNIFORM).astype(np.float32)
     assert assess_nonnegative_mixture(np.arange(41), y32, 1).status == "COMPATIBLE"
+
+
+def test_least_squares_agrees_with_scipy_on_well_conditioned_problems() -> None:
+    rng = np.random.default_rng(11)
+    for _ in range(30):
+        a, b = rng.normal(size=(20, 8)), rng.normal(size=20)
+        x = mc._nonnegative_least_squares(a, b)
+        assert x.min() >= 0.0
+        np.testing.assert_allclose(x, nnls(a, b)[0], atol=1e-10)
+    assert not mc._nonnegative_least_squares(np.eye(3), -np.ones(3)).any()
+
+
+def test_least_squares_resolves_almost_equal_columns() -> None:
+    """Neighbouring rates differ by 3e-4. ``scipy.optimize.nnls`` of SciPy 1.13 may
+    run forever on such columns. With the plain residual ``b - a @ x`` the search
+    stops early, at a different place on every CPU and 5 to 1000 times worse.
+    """
+    tau = np.linspace(0.0, 1.0, 40)
+    for seed in range(7):
+        rng = np.random.default_rng(seed)
+        centres = np.sort(10.0 ** rng.uniform(-1.0, 1.5, 4))
+        weights = rng.exponential(size=4)
+        rates = np.sort(np.outer(centres, np.exp(3e-4 * np.arange(-8, 9))).ravel())
+        a = 1e9 * np.exp(-np.outer(tau, rates))
+        b = 1e9 * np.exp(-np.outer(tau, centres * np.exp(1.11e-4))) @ weights
+        x = mc._nonnegative_least_squares(a, b)
+        assert x.min() >= 0.0
+        assert np.abs(a @ x - b).max() < 0.05, seed
 
 
 @pytest.mark.parametrize(
