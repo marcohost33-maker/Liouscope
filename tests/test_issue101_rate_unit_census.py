@@ -345,7 +345,7 @@ def test_the_size_families_cover_three_sizes_in_each_split() -> None:
 
 def test_parallel_and_serial_runs_give_the_same_result() -> None:
     census = _census()
-    kwargs = {"families": ("N1", "N4"), "rate_factors": (1.0, 10.0)}
+    kwargs = {"families": ("N0", "N2"), "rate_factors": (1.0, 10.0)}
     serial = census.run_census(1, **kwargs)
     parallel = census.run_census(1, jobs=2, **kwargs)
     assert serial["result_sha256"] == parallel["result_sha256"]
