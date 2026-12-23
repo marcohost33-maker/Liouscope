@@ -64,7 +64,7 @@ dev = [
     # module-level constant) changed between 0.15.14 and 0.15.20, flagging a
     # byte-identical, previously-green import block. Pin so red CI reflects code
     # defects, not linter releases. Bump deliberately + reformat in a dedicated PR.
-    "ruff==0.15.20",
+    "ruff==0.17.7",
     "mypy>=1.10",
     "hypothesis>=6.100",
     "build>=1.2",
