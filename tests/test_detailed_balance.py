@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from liouscope import build_liouvillian, steady_state
-from liouscope.diagnostics.relaxation import _evolve, relative_entropy, trace_distance
+from liouscope.diagnostics.relaxation import _evolve as _propagate
+from liouscope.diagnostics.relaxation import relative_entropy, trace_distance
 from liouscope.diagnostics.spectral import kms_gap
 from liouscope.fitting.mixture_certificate import (
     assess_hankel_sign,
@@ -21,9 +22,17 @@ from liouscope.numerics.detailed_balance import (
     kms_normality_defect,
     kms_overlap,
 )
+from liouscope.numerics.linalg import is_density_matrix
 
 T = np.linspace(0.0, 6.0, 49)
 LOWER = np.array([[0, 1], [0, 0]], dtype=complex)
+
+
+def _evolve(L: np.ndarray, rho0: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Propagate, and refuse a start that is not a quantum state. The statements hold
+    for any Hermitian deviation, so an unphysical example would pass unnoticed."""
+    assert is_density_matrix(rho0)
+    return _propagate(L, rho0, t)
 
 
 def _unitary(d: int, rng: np.random.Generator) -> np.ndarray:
@@ -109,7 +118,7 @@ def test_a_thermal_qubit_in_equilibrium_has_an_oscillating_overlap() -> None:
     omega, down, up = 1.5, 1.3, 0.3
     L = build_liouvillian(0.5 * omega * np.diag([1.0, -1.0]), [LOWER, LOWER.conj().T], [down, up])
     sigma = np.diag([down, up]).astype(complex) / (down + up)
-    rho0 = sigma + 0.4 * (LOWER + LOWER.conj().T)
+    rho0 = sigma + 0.3 * (LOWER + LOWER.conj().T)
     states = _evolve(L, rho0, T)
     decay = np.exp(-0.5 * (down + up) * T)
     overlap, chi2 = kms_overlap(states, sigma), kms_chi_squared(states, sigma)
