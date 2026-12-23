@@ -132,7 +132,8 @@ because its coherence rotates:
 splitting = 0.75 * np.diag([1.0, -1.0])
 thermal = build_liouvillian(splitting, [lower, lower.conj().T], [1.3, 0.3])
 sigma = steady_state(thermal)
-states = states_of(thermal, sigma + 0.4 * (lower + lower.conj().T))
+start = sigma + 0.3 * (lower + lower.conj().T)   # a state: 0.3**2 < p0 * p1
+states = states_of(thermal, start)
 
 for curve in (kms_overlap(states, sigma), kms_chi_squared(states, sigma)):
     print(assess_nonnegative_mixture(t, curve, err=1e-6).status)
