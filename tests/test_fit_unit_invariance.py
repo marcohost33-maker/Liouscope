@@ -1,0 +1,408 @@
+"""Issues #206 and #204: a change of the caller's time or amplitude unit changes
+neither the model selection nor the fit, only the units of the results.
+
+Oracle: the same data in other units.
+
+* Units that differ by a POWER OF TWO: the rescaling is exact in binary floating
+  point, so everything the fit returns must be the same floats up to an exact
+  ``ldexp``. No tolerance, on any platform.
+* DECIMAL factors: ``c * t`` and ``c * y`` are rounded, so the data themselves
+  differ by up to half an ulp per sample. The selection must be the same and the
+  rate must agree to ``_RATE_RTOL``.
+
+Every case enters at a public function: ``fit_gls_ar1``, the seeds,
+``parametric_bootstrap``, ``bca_ci``, ``holdout_validate`` and
+``compute_relaxation_layer``; ``_dominant_rate`` is the selection behind D17.
+"""
+
+from __future__ import annotations
+
+import functools
+import math
+import warnings
+
+import numpy as np
+import pytest
+
+from liouscope.core.lindblad import steady_state
+from liouscope.diagnostics import relaxation as rx
+from liouscope.examples import v5_jaynes_cummings
+from liouscope.fitting import (
+    M0,
+    M1,
+    M2,
+    M3a,
+    M3b,
+    bca_ci,
+    fit_gls_ar1,
+    holdout_validate,
+    initial_guess_m0,
+    initial_guess_m1,
+    initial_guess_m2,
+    initial_guess_m3a,
+    initial_guess_m3b,
+    parametric_bootstrap,
+    prony_seed,
+)
+from liouscope.fitting.bootstrap import _jackknife
+from liouscope.fitting.models import AMPLITUDE_PARAMS, RATE_PARAMS, fit_units, solver_scale
+from liouscope.fitting.units import unit_exponents
+
+# Largest deviation measured over the decimal factors below: 7.6e-8 (M3b on the
+# Jordan-block curve; Windows, numpy 2.4.6 / scipy 1.17.1), which is the solver's
+# ``ftol = 1e-8`` seen through that fit's conditioning. The defects were 3e-6
+# (offset, t x 1e6), 4e-3 (osc, t x 1e12) and other models altogether.
+_RATE_RTOL = 1.0e-6
+
+_T = np.linspace(0.0, 10.0, 80)
+_TWO_SCALE = np.concatenate([np.linspace(0.0, 2.0, 41), np.linspace(2.0, 40.0, 40)[1:]])
+
+
+def _noise(seed: int) -> np.ndarray:
+    return 1.0e-3 * np.random.default_rng(seed).standard_normal(80)
+
+
+# name -> (grid, curve, selected model)
+_CURVES = {
+    "single": (_T, np.exp(-0.6 * _T) + _noise(1), "M0"),
+    "offset": (_T, np.exp(-1.1 * _T) + 0.2 + _noise(2), "M1"),
+    "two_rate": (_T, np.exp(-0.5 * _T) + 0.5 * np.exp(-3.0 * _T) + _noise(11), "M2"),
+    "osc": (_T, np.exp(-0.4 * _T) * np.cos(2.0 * _T + 0.3) + _noise(4), "M3b"),
+    "two_scale_grid": (
+        _TWO_SCALE,
+        np.exp(-0.1 * _TWO_SCALE) + 0.5 * np.exp(-2.0 * _TWO_SCALE) + _noise(5),
+        "M2",
+    ),
+}
+_MODELS = {"M0": M0, "M1": M1, "M2": M2, "M3a": M3a, "M3b": M3b}
+_SEEDS = {
+    "M0": initial_guess_m0,
+    "M1": initial_guess_m1,
+    "M2": initial_guess_m2,
+    "M3a": initial_guess_m3a,
+    "M3b": initial_guess_m3b,
+    "prony": lambda t, y: np.asarray(prony_seed(t, y)),
+}
+
+
+def _noise_floor() -> np.ndarray:
+    """The curve of issue #206: ``0.04 exp(-t)`` plus noise of 20 roundings."""
+    eps = 0.5 * float(np.finfo(float).eps)
+    noise = np.random.default_rng(0).standard_normal(80)
+    return 0.04 * np.exp(-_T) + 20.0 * eps * noise
+
+
+@functools.cache
+def _selected(curve: str) -> tuple[float, str]:
+    """``(rate, model)`` in natural units, once per curve."""
+    if curve == "noise_floor":
+        return rx._dominant_rate(_T, _noise_floor())
+    return rx._dominant_rate(*_CURVES[curve][:2])
+
+
+@pytest.fixture(autouse=True)
+def _quiet():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
+
+
+def _in_units(model, params: np.ndarray, kt: int, ky: int) -> np.ndarray:
+    """``params`` for times ``x 2**kt`` and amplitudes ``x 2**ky`` (exact)."""
+    amplitude = np.asarray(AMPLITUDE_PARAMS[model], dtype=int)
+    rate = np.asarray(RATE_PARAMS[model], dtype=int)
+    return np.ldexp(np.asarray(params, dtype=float), ky * amplitude - kt * rate)
+
+
+# (time exponent, amplitude exponent); 2**40 ~ 1e12, 2**500 ~ 3e150, 2**960 ~ 1e289
+_BINARY_UNITS = [(40, 0), (-40, 0), (500, 0), (-500, 0), (0, 40), (0, -565), (0, 500),
+                 (0, 960), (-333, 498), (41, -901)]
+
+
+# --------------------------------------------------------------------------
+# Exact units
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kt,ky", _BINARY_UNITS)
+@pytest.mark.parametrize("grid", ["uniform", "two_scale"])
+def test_every_model_fit_is_the_same_floats_in_binary_units(grid: str, kt: int, ky: int) -> None:
+    """The start vector is the caller's, so this holds for ``fit_gls_ar1``
+    itself and does not lean on the seeds. All ten returned quantities."""
+    t, y, _ = _CURVES["single" if grid == "uniform" else "two_scale_grid"]
+    starts = {
+        "M0": [0.8, 0.4], "M1": [0.8, 0.4, 0.1], "M2": [0.5, 0.3, 0.5, 1.5],
+        "M3a": [0.8, 0.1, 0.4], "M3b": [0.8, 0.4, 0.3, 0.1],
+    }
+    moved = 0
+    for name, model in _MODELS.items():
+        p0 = np.asarray(starts[name])
+        a = fit_gls_ar1(model, t, y, p0)
+        b = fit_gls_ar1(
+            model, np.ldexp(t, kt), np.ldexp(y, ky), _in_units(model, p0, kt, ky)
+        )
+        assert b.success == a.success and b.saturated == a.saturated, name
+        assert np.array_equal(b.params, _in_units(model, a.params, kt, ky)), name
+        assert np.array_equal(b.residuals, np.ldexp(a.residuals, ky)), name
+        assert b.rho_ar1 == a.rho_ar1 and b.sigma == math.ldexp(a.sigma, ky), name
+        if math.isfinite(a.theta_car1):
+            assert b.theta_car1 == math.ldexp(a.theta_car1, -kt), name
+        else:
+            assert math.isnan(b.theta_car1), name
+        # A density: ``-n ln(2**ky)`` and nothing else. Two roundings of the sum.
+        shift = t.size * ky * math.log(2.0)
+        assert b.log_likelihood == pytest.approx(
+            a.log_likelihood - shift, abs=1.0e-15 * (abs(shift) + abs(a.log_likelihood)) * 4
+        ), name
+        moved += a.success and not np.array_equal(a.params, p0)
+    assert moved >= 4  # positive control: fits, not start vectors
+
+
+@pytest.mark.parametrize("kt,ky", _BINARY_UNITS)
+@pytest.mark.parametrize("name", list(_SEEDS))
+@pytest.mark.parametrize("curve", ["osc", "two_scale_grid"])
+def test_every_seed_is_the_same_floats_in_binary_units(
+    curve: str, name: str, kt: int, ky: int
+) -> None:
+    t, y, _ = _CURVES[curve]
+    model = M3b if name == "prony" else _MODELS[name]
+    base = _SEEDS[name](t, y)
+    assert np.all(np.isfinite(base))
+    assert np.array_equal(
+        _SEEDS[name](np.ldexp(t, kt), np.ldexp(y, ky)), _in_units(model, base, kt, ky)
+    )
+
+
+@pytest.mark.parametrize("c", [1.0e-20, 1.0e20])
+def test_log_linear_seed_keeps_both_regression_directions(c: float) -> None:
+    """``lstsq`` on the raw columns ``(1, t)`` drops the smaller one as
+    numerically zero: the seed rate was the floor (0.0005) or 0.17, not 0.6."""
+    y = np.exp(-0.6 * _T)
+    amplitude, rate = initial_guess_m0(c * _T, y)
+    assert rate * c == pytest.approx(0.6, rel=1.0e-10)
+    assert amplitude == pytest.approx(1.0, rel=1.0e-10)
+
+
+@pytest.mark.parametrize("ky", [-60, -400, 400])
+def test_oscillator_seed_offsets_follow_the_curve(ky: int) -> None:
+    """The offset ``1e-12`` (M3b seed) and floor ``1e-12`` (Prony) were
+    absolute. At 1e-18 they replaced the curve instead of guarding it."""
+    t, y, _ = _CURVES["osc"]
+    base = np.asarray(initial_guess_m3b(t, y))
+    prony = prony_seed(t, y)
+    small = np.ldexp(y, ky)
+    assert np.array_equal(initial_guess_m3b(t, small), base * [2.0**ky, 1.0, 1.0, 1.0])
+    assert prony_seed(t, small)[0] == math.ldexp(prony[0], ky)
+    assert abs(prony[0] - np.max(np.abs(y))) > 1.0e-3  # not the fallback amplitude
+
+
+@pytest.mark.parametrize("curve", [*_CURVES, "noise_floor"])
+@pytest.mark.parametrize("kt,ky", [(40, 0), (-333, 960), (0, -900)])
+def test_selection_and_rate_are_the_same_floats_in_binary_units(
+    curve: str, kt: int, ky: int
+) -> None:
+    t, y = (_T, _noise_floor()) if curve == "noise_floor" else _CURVES[curve][:2]
+    rate, model = _selected(curve)
+    rate_c, model_c = rx._dominant_rate(np.ldexp(t, kt), np.ldexp(y, ky))
+    assert model_c == model
+    assert math.isfinite(rate) and rate_c == math.ldexp(rate, -kt)
+
+
+# --------------------------------------------------------------------------
+# Decimal units
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("curve", list(_CURVES))
+@pytest.mark.parametrize(
+    "ct,cy",
+    [(1.0e-6, 1.0), (1.0e12, 1.0), (1.0, 1.0e-170), (1.0, 1.0e150), (1.0e100, 1.0e290)],
+)
+def test_selection_and_rate_do_not_depend_on_decimal_units(
+    curve: str, ct: float, cy: float
+) -> None:
+    """Before: ``single`` selected M2 at t x 1e12 and y x 1e-170, ``offset``
+    was INDETERMINATE there, and every curve was ``"none"`` from 1e100 on."""
+    t, y, expected = _CURVES[curve]
+    rate, model = _selected(curve)
+    assert model == expected  # positive control on the fixture
+    rate_c, model_c = rx._dominant_rate(ct * t, cy * y)
+    assert model_c == model
+    assert rate_c * ct == pytest.approx(rate, rel=_RATE_RTOL)
+
+
+@pytest.mark.parametrize("c", [1.0e-12, 1.0e-6])
+def test_relaxation_layer_does_not_depend_on_the_rate_unit(c: float) -> None:
+    """The public path on validation system V5, generator in rate unit ``c``.
+    Before: INDETERMINATE without a rate at 1e-12, ``beta_D`` 1.2 % off at 1e-6."""
+    system = v5_jaynes_cummings()
+
+    def layer(scale: float):
+        generator = np.asarray(system.L) * scale
+        return rx.compute_relaxation_layer(
+            generator, rho_initial=system.rho_initial,
+            rho_steady_state=steady_state(generator), bootstrap_B=20, seed=0,
+        )
+
+    ref, other = layer(1.0), layer(c)
+    assert ref.aicc_model == "M3b" and other.aicc_model == ref.aicc_model
+    assert other.linear_fit_model == ref.linear_fit_model
+    assert other.interval_method == ref.interval_method
+    # The generator, its steady state and the trajectory are recomputed in the
+    # new unit, so the curves differ by their own rounding. Measured: 6e-8.
+    assert other.beta_D / c == pytest.approx(ref.beta_D, rel=1.0e-5)
+    assert other.beta_D_linear / c == pytest.approx(ref.beta_D_linear, rel=1.0e-5)
+    assert np.asarray(other.bca_ci_beta) / c == pytest.approx(ref.bca_ci_beta, rel=1.0e-5)
+
+
+# --------------------------------------------------------------------------
+# Interval, jackknife, holdout
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kt,ky", [(40, 0), (0, 500), (0, -900), (400, -300), (-400, 0)])
+def test_bootstrap_interval_is_the_same_floats_in_binary_units(kt: int, ky: int) -> None:
+    """``x 2**500`` had no fit at all (magnitude cap). ``t x 2**400`` puts the
+    cubes of the jackknife deviations at 2**-1200, below float64."""
+    t, y, _ = _CURVES["single"]
+    t, y = t[:40], y[:40]
+    p0 = np.array([0.9, 0.5])
+
+    def interval(tt: np.ndarray, yy: np.ndarray, start: np.ndarray):
+        samples, theta = parametric_bootstrap(
+            M0, tt, yy, start, B=25, rng=np.random.default_rng(3)
+        )
+        jackknife = _jackknife(M0, tt, yy, theta, None)
+        return samples, theta, bca_ci(samples, theta, jackknife_estimates=jackknife)
+
+    samples, theta, ci = interval(t, y, p0)
+    s2, th2, ci2 = interval(np.ldexp(t, kt), np.ldexp(y, ky), _in_units(M0, p0, kt, ky))
+    assert np.array_equal(th2, _in_units(M0, theta, kt, ky))
+    assert np.array_equal(s2, _in_units(M0, samples, kt, ky))
+    assert np.array_equal(ci2.T, _in_units(M0, ci.T, kt, ky))
+    # Positive controls: a spread, and an acceleration that moves the interval.
+    assert np.all(ci[:, 1] > ci[:, 0])
+    assert not np.array_equal(ci, bca_ci(samples, theta))
+
+
+def test_bootstrap_refuses_a_residual_scale_the_callers_unit_cannot_hold() -> None:
+    """The refusal of issue #135 stays a statement about the caller's unit."""
+    t, y, _ = _CURVES["single"]
+    y = np.ldexp(np.exp(-0.6 * t) + 1.0e-9 * _noise(1), -1040)
+    with pytest.raises(RuntimeError, match="no representable residual scale"):
+        parametric_bootstrap(M0, t, y, np.array([2.0**-1040, 0.6]), B=4)
+
+
+@pytest.mark.parametrize("kt,ky", [(40, 0), (0, 500), (0, -600), (-300, 700)])
+@pytest.mark.parametrize("curve,accepted", [("single", True), ("two_rate", False)])
+def test_holdout_verdict_is_the_same_in_binary_units(
+    curve: str, accepted: bool, kt: int, ky: int
+) -> None:
+    """``x 2**-600`` squared to an RMSE of 0, ``x 2**500`` had no fit."""
+    t, y, _ = _CURVES[curve]
+    # A single exponential forced through zero at the tail fails on "two_rate"
+    # only when it is held to a tighter gate; the ratio is what must not move.
+    delta = 0.5 if accepted else -0.999
+    p0 = np.array([0.9, 0.5])
+    a = holdout_validate(M0, t, y, p0, delta=delta)
+    b = holdout_validate(
+        M0, np.ldexp(t, kt), np.ldexp(y, ky), _in_units(M0, p0, kt, ky), delta=delta
+    )
+    assert a.fit_success and a.accept is accepted and a.train_rmse > 0.0
+    assert (b.accept, b.ratio, b.fit_success) == (a.accept, a.ratio, a.fit_success)
+    assert b.train_rmse == math.ldexp(a.train_rmse, ky)
+    assert b.holdout_rmse == math.ldexp(a.holdout_rmse, ky)
+
+
+# --------------------------------------------------------------------------
+# Bounds, limits, and what is deliberately not covered
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model_name", ["M0", "M2"])
+@pytest.mark.parametrize("kt,ky", [(0, 0), (40, 0), (0, 500), (-300, -300)])
+def test_bounds_are_in_the_callers_units(model_name: str, kt: int, ky: int) -> None:
+    """An active bound is met in the caller's units, an infinite one is none."""
+    t, y, _ = _CURVES["two_rate"]
+    model = _MODELS[model_name]
+    p0 = np.array([0.9, 0.3] if model_name == "M0" else [0.9, 0.3, 0.4, 2.0])
+    lo = np.array([0.0, 0.1] if model_name == "M0" else [0.0, 0.1, 0.0, 0.1])
+    hi = np.array([np.inf, 0.4] if model_name == "M0" else [np.inf, 0.4, np.inf, np.inf])
+
+    def fit(kt: int, ky: int):
+        return fit_gls_ar1(
+            model, np.ldexp(t, kt), np.ldexp(y, ky), _in_units(model, p0, kt, ky),
+            bounds=(_in_units(model, lo, kt, ky), _in_units(model, hi, kt, ky)),
+        )
+
+    out = fit(kt, ky)
+    assert out.success
+    assert out.params[1] <= math.ldexp(0.4, -kt)
+    assert out.params[1] * 2.0**kt == pytest.approx(0.4, rel=1.0e-6)  # active
+    assert np.array_equal(out.params, _in_units(model, fit(0, 0).params, kt, ky))
+
+
+def test_a_parameter_float64_cannot_hold_is_not_a_success() -> None:
+    """Data up to 1e300 far from ``t = 0``: the amplitude AT zero is e**400 times
+    larger. The fit exists in reference units, its result does not."""
+    t = np.linspace(400.0, 405.0, 64)
+    y = 1.0e300 * np.exp(-(t - 400.0))
+    ref = fit_gls_ar1(M0, t, y / 1.0e300, np.array([math.exp(400.0), 1.0]))
+    assert ref.success and ref.params[1] == pytest.approx(1.0, rel=1.0e-6)
+    with pytest.warns(RuntimeWarning, match="not representable as float64 in the caller's units"):
+        out = fit_gls_ar1(M0, t, y, np.array([1.0e308, 1.0]))
+    assert not out.success
+
+
+def test_a_foreign_callable_stays_in_the_callers_units() -> None:
+    """Boundary: nothing is known about the dimension of its parameters."""
+    seen: list[float] = []
+
+    def model(t: np.ndarray, p: np.ndarray) -> np.ndarray:
+        seen.append(float(t[-1]))
+        return p[0] * np.exp(-p[1] * t)
+
+    assert fit_units(model, 2, _T, _CURVES["single"][1]) is None
+    assert solver_scale(model, _T, 1.0) is None
+    fit = fit_gls_ar1(model, 8.0 * _T, _CURVES["single"][1], np.array([0.9, 0.05]))
+    assert fit.success and set(seen) == {80.0}
+    # A library model with a parameter vector of the wrong length is no library fit.
+    assert fit_units(M0, 3, _T, _CURVES["single"][1]) is None
+
+
+def test_reference_units_on_the_edges() -> None:
+    assert unit_exponents(np.linspace(0.0, 5.0, 9), np.array([1.0, -0.5])) == (0, 0)
+    # The window is ``[4, 8)`` and the peak ``[1, 2)``; both ends.
+    below = np.nextafter
+    assert unit_exponents(np.array([0.0, 4.0]), np.array([1.0]))[0] == 0
+    assert unit_exponents(np.array([0.0, below(4.0, 0.0)]), np.array([1.0]))[0] == -1
+    assert unit_exponents(np.array([0.0, 8.0]), np.array([1.0]))[0] == 1
+    assert unit_exponents(np.array([0.0, 4.0]), np.array([-2.0]))[1] == 1
+    assert unit_exponents(np.array([0.0, 4.0]), np.array([below(1.0, 0.0)]))[1] == -1
+    # A span beyond the float64 range, a subnormal curve.
+    assert unit_exponents(np.array([-1.5e308, 1.5e308]), np.array([5.0e-324])) == (1022, -1074)
+    # No unit where the data define none.
+    for t, y in (
+        (np.array([]), np.array([])),
+        (np.array([1.0]), np.array([0.0])),
+        (np.array([2.0, 2.0]), np.array([0.0, 0.0])),
+        (np.array([0.0, np.nan]), np.array([1.0, np.inf])),
+        (np.array([0.0, np.inf]), np.array([np.nan, 1.0])),
+    ):
+        assert unit_exponents(t, y) == (0, 0)
+
+
+@pytest.mark.parametrize("name", ["M0", "M1", "M3a", "M3b"])
+def test_canonical_window_keeps_the_historical_variables(name: str) -> None:
+    """On ``span = 5``, ``max|y| = 1`` units and solver variables are the
+    identity: those fits are the ones published before."""
+    t = np.linspace(0.0, 5.0, 64)
+    y = np.exp(-t)
+    model = _MODELS[name]
+    n = len(AMPLITUDE_PARAMS[model])
+    units = fit_units(model, n, t, y)
+    assert units is not None and (units.time, units.amplitude) == (0, 0)
+    assert not np.any(units.params)
+    scaling = solver_scale(model, t, 1.0)
+    assert scaling is not None and scaling[1] == "jac"
+    assert np.array_equal(np.asarray(scaling[0]), np.ones(n))

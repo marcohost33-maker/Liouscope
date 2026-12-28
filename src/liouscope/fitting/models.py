@@ -18,6 +18,8 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
+from .units import FitUnits, shift, unit_exponents
+
 ModelFunc = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 # ``np.exp`` overflows for float64 arguments above ~709.78. During least-squares
@@ -179,6 +181,55 @@ def M3b(t: np.ndarray, params: np.ndarray) -> np.ndarray:
         return _bounded(A * _safe_exp(-beta * t) * np.cos(omega * t + phi))
 
 
+# Which parameters of each model carry the units of the curve. Every model is
+# homogeneous of degree one in exactly these, ``model(t, D_c p) = c model(t, p)``
+# with ``D_c`` multiplying the flagged entries by ``c`` (M3a's ``B`` is an
+# amplitude per time). ``tests/test_pr193_model_selection_scale.py`` checks the
+# homogeneity.
+AMPLITUDE_PARAMS: dict[ModelFunc, tuple[bool, ...]] = {
+    M0: (True, False),
+    M1: (True, False, True),
+    M2: (True, False, True, False),
+    M3a: (True, True, False),
+    M3b: (True, False, False, False),
+}
+# Which parameters carry the INVERSE time unit. Every model is invariant under
+# ``t -> t / c`` together with ``D'_c p``, ``model(t / c, D'_c p) = model(t, p)``,
+# where ``D'_c`` multiplies the flagged entries by ``c``: the decay rates and
+# M3b's ``omega`` are rates, M3a's ``B`` is an amplitude per time (it is flagged
+# in both tables), M3b's phase ``phi`` is dimensionless.
+# ``tests/test_pr193_continuation_time_unit.py`` checks the invariance.
+RATE_PARAMS: dict[ModelFunc, tuple[bool, ...]] = {
+    M0: (False, True),
+    M1: (False, True, False),
+    M2: (False, True, False, True),
+    M3a: (False, True, True),
+    M3b: (False, True, True, False),
+}
+
+
+def fit_units(
+    model: ModelFunc, n_params: int, t: np.ndarray, y: np.ndarray
+) -> FitUnits | None:
+    """The change of units that makes a fit of ``model`` to ``(t, y)``
+    independent of the caller's units (see :mod:`liouscope.fitting.units`).
+
+    ``None`` for a callable that is not one of M0 ... M3b: nothing is known
+    about the dimension of its parameters, so it is fitted in the caller's
+    units, as before.
+    """
+    amplitude = AMPLITUDE_PARAMS.get(model)
+    rate = RATE_PARAMS.get(model)
+    if amplitude is None or rate is None or len(amplitude) != n_params:
+        return None
+    e_t, e_y = unit_exponents(t, y)
+    return FitUnits(
+        time=e_t,
+        amplitude=e_y,
+        params=e_y * np.asarray(amplitude, dtype=int) - e_t * np.asarray(rate, dtype=int),
+    )
+
+
 # Seed-rate floor as a DIMENSIONLESS decay depth over the fitted window, not an
 # absolute rate (issue #108 class, fitting path). A decay rate is 1/time, so an
 # absolute floor is tied to a choice of time unit: on a grid spanning t = 5e10 --
@@ -217,8 +268,21 @@ def initial_guess_m0(t: np.ndarray, y: np.ndarray) -> np.ndarray:
     The positivity floor on the seeded rate scales with the time grid, so the
     seed tracks a pure change of rate units instead of pinning the optimiser to
     an absolute rate that may lie orders of magnitude above the true one.
+
+    The regression runs in reference units (#206): ``lstsq`` drops a direction
+    whose singular value is below ``eps * max(M, N)`` of the largest one, and
+    the design columns are ``1`` and ``t``. On times of order 1e-20 it dropped
+    the slope, on times of order 1e+20 the intercept.
     """
-    y = np.asarray(y, dtype=float)
+    e_t, e_y = unit_exponents(t, y)
+    A_unit, alpha_unit = _log_linear_seed(
+        shift(np.asarray(t, dtype=float), -e_t), shift(y, -e_y)
+    )
+    return np.array([float(shift(A_unit, e_y)), float(shift(alpha_unit, -e_t))])
+
+
+def _log_linear_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """``(A, alpha)`` of :func:`initial_guess_m0`, in the units it is given."""
     floor = _alpha_seed_floor(t)
     mask = y > 0
     if mask.sum() < 2:
@@ -226,19 +290,23 @@ def initial_guess_m0(t: np.ndarray, y: np.ndarray) -> np.ndarray:
         # window, the natural "no information" scale for this data.
         span = _time_span(t)
         fallback_alpha = 1.0 / span if span > 0.0 else 1.0
-        return np.array([y[0] if y.size else 1.0, max(fallback_alpha, floor)])
+        return float(y[0]) if y.size else 1.0, max(fallback_alpha, floor)
     log_y = np.log(y[mask])
     A_design = np.vstack([np.ones_like(log_y), t[mask]]).T
     coefs, *_ = np.linalg.lstsq(A_design, log_y, rcond=None)
     A_est = float(np.exp(coefs[0]))
     alpha_est = float(-coefs[1])
-    return np.array([A_est, max(alpha_est, floor)])
+    return A_est, max(alpha_est, floor)
 
 
 def initial_guess_m1(t: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Seed M1 from M0 plus residual offset."""
     A, alpha = initial_guess_m0(t, y)
     return np.array([A, alpha, 0.0])
+
+
+# Window the seed constants below and the solver tolerances are calibrated on.
+_REFERENCE_SPAN: float = 5.0
 
 
 def characteristic_x_scale(
@@ -280,6 +348,39 @@ def characteristic_x_scale(
     return np.array([amp, rate, amp, rate])
 
 
+def solver_scale(
+    model: ModelFunc, t: np.ndarray, y_scale: float
+) -> tuple[np.ndarray, float | str] | None:
+    """``(scale, x_scale)``: the solver works in ``z = x / scale`` with SciPy's
+    ``x_scale``. ``None`` for a callable outside M0 ... M3b.
+
+    A power-of-two change of units (:mod:`liouscope.fitting.units`) leaves a
+    mantissa in ``[1, 2)`` in both units, and SciPy's ``gtol``, ``xtol`` and
+    finite-difference steps are absolute in the variables it is handed, so two
+    callers whose units differ by a factor of 10 would still stop at different
+    points (#206). In ``z`` the problem is dimensionless.
+
+    M2 keeps the characteristic scale of :func:`characteristic_x_scale` with
+    ``x_scale=1`` (PR #127). The other models keep ``x_scale="jac"`` and take
+    their rates in units of ``5 / span``: on the canonical window
+    ``span = 5``, ``max|y| = 1`` the scale is exactly one and ``z`` is ``x``.
+    Without a usable window or amplitude that unit stays 1.
+    """
+    if model is M2:
+        char = characteristic_x_scale(model, t, y_scale)
+        return None if char is None else (char, 1.0)
+    amplitude = AMPLITUDE_PARAMS.get(model)
+    if amplitude is None:
+        return None
+    span = _time_span(t)
+    amp = float(y_scale) if np.isfinite(y_scale) and y_scale > 0.0 else 1.0
+    rate = _REFERENCE_SPAN / span if span > 0.0 else 1.0
+    if not (np.isfinite(rate) and rate > 0.0):
+        rate = 1.0
+    scale = np.where(amplitude, amp, 1.0) * np.where(RATE_PARAMS[model], rate, 1.0)
+    return scale, "jac"
+
+
 def initial_guess_m2(t: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Seed M2 with two well-separated rates."""
     A, alpha = initial_guess_m0(t, y)
@@ -316,7 +417,11 @@ def initial_guess_m3b(
     """Seed M3b. Falls back to a damped-oscillator guess if no Prony seed
     is supplied (use :func:`liouscope.fitting.prony.prony_seed` for higher
     quality)."""
-    A, alpha = initial_guess_m0(t, np.abs(y) + 1.0e-12)
+    # The offset keeps zero crossings out of the logarithm. Relative to the
+    # curve: an absolute 1e-12 is larger than a curve of amplitude 1e-15 (#204).
+    peak = float(np.max(np.abs(y))) if np.size(y) else 0.0
+    offset = 1.0e-12 * peak if peak > 0.0 else 1.0e-12
+    A, alpha = initial_guess_m0(t, np.abs(y) + offset)
     if omega_guess is None and t.size > 4:
         # Quick FFT pick of dominant non-DC frequency.
         dt = float(t[1] - t[0]) if t.size > 1 else 1.0

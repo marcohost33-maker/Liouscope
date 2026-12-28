@@ -15,9 +15,9 @@ Oracle: the same curve in another amplitude unit. Exact powers of two must
 give bit-identical bands (every operation then scales exactly); powers of ten
 the same selection, with the band moving only by the rounding of ``c * y``.
 
-Limit, measured and stated, not hidden: model values are clamped at
-``_MODEL_CLIP = 1e100`` (``fitting/models.py``), so a curve near 1e150 cannot
-be fitted at all and the selection is ``"none"`` -- fail-closed, rate NaN.
+Since #204 fit and bands run in reference units (``fitting/units.py``), so the
+clamp ``_MODEL_CLIP = 1e100`` no longer limits the amplitude: a curve near 1e150
+used to end as ``"none"``, rate NaN.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import pytest
 
 from liouscope.diagnostics import relaxation as rx
 from liouscope.fitting.neff import estimate_neff_geyer
+from liouscope.fitting.units import unit_exponents
 from liouscope.numerics.norms import scaled_euclidean_norm
 
 U = 0.5 * float(np.finfo(float).eps)
@@ -107,7 +108,7 @@ def _select_with_bands(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("c", [1.0e-170, 1.0e-150, 1.0, 1.0e90])
+@pytest.mark.parametrize("c", [1.0e-170, 1.0e-150, 1.0, 1.0e90, 1.0e150, 1.0e300])
 def test_two_rate_curve_selects_m2_in_every_amplitude_unit(c: float) -> None:
     """Codex P2: at 1e-170 the raw norm underflowed and M0 was selected."""
     y = _two_rate()
@@ -122,16 +123,6 @@ def test_two_rate_curve_selects_m2_in_every_amplitude_unit(c: float) -> None:
     assert math.isfinite(rate_c) and math.isclose(rate_c, rate_1, rel_tol=1.0e-6), (
         rate_c, rate_1,
     )
-
-
-def test_curve_beyond_the_model_clamp_fails_closed() -> None:
-    """``1e150``: every model value is clamped at 1e100, no candidate fits.
-    The answer must be "no rate", never a confident model."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        rate, model = rx._dominant_rate(_T, 1.0e150 * _two_rate())
-    assert model == "none", model
-    assert math.isnan(rate), rate
 
 
 # --------------------------------------------------------------------------
@@ -159,9 +150,10 @@ def test_band_is_bit_identical_under_a_power_of_two(
     # non-trivial band (not only (0, 0) or (inf, inf)).
     if curve == "floor":
         assert any(0.0 < b[4] < math.inf for b in b1), b1
-    # The norms themselves are exactly ``c`` times the old ones ...
-    assert [(b[1] * c, b[2] * c, b[3] * c) for b in b1] == [b[1:4] for b in bc]
-    # ... so every band end is the same float.
+    # The norms are formed in reference units (#204), so they are the same
+    # floats (before: ``c`` times the old ones) ...
+    assert [b[1:4] for b in b1] == [b[1:4] for b in bc]
+    # ... and so is every band end.
     assert [b[4:] for b in bc] == [b[4:] for b in b1], (bc, b1)
 
 
@@ -190,8 +182,10 @@ def test_band_follows_the_rounding_of_the_rescaled_curve_under_a_power_of_ten(
     assert (wc, tc) == (w1, t1)
     assert len(b1) == len(bc) and b1
     n = _T.size
-    y_norm = scaled_euclidean_norm(y)
-    error_norm = err * math.sqrt(n)
+    # In the units the band is handed (reference units of the fit, #204).
+    e_y = unit_exponents(_T, y)[1]
+    y_norm = scaled_euclidean_norm(np.ldexp(y, -e_y))
+    error_norm = math.ldexp(err, -e_y) * math.sqrt(n)
     compared = 0
     for (n1, r1, d1, a1, up1, dn1), (_nc, _rc, _dc, ac, upc, dnc) in zip(b1, bc, strict=True):
         w_norm = d1 / error_norm  # the band was handed ||W||_2 * ||delta||

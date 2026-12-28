@@ -24,6 +24,8 @@ from scipy.special import ndtr, ndtri
 
 from .car1 import car1_resample, is_uniform_grid
 from .gls import fit_gls_ar1
+from .models import fit_units
+from .units import shift
 
 # Largest admissible distance, in resampling standard deviations, between the
 # caller's estimate and the fully converged optimum the interval is built
@@ -61,8 +63,27 @@ def parametric_bootstrap(
     """
     if rng is None:
         rng = np.random.default_rng(0)
+    # Resampled in reference units (#204, #206), so that the model values of the
+    # replicates meet the magnitude cap, and the variance below the float64
+    # range, at the same data in every unit. The samples go back to the
+    # caller's units at the end.
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    p0 = np.asarray(p0, dtype=float)
+    units = fit_units(model, p0.size, t, y) if t.shape == y.shape else None
+    if units is not None:
+        t, y, p0 = units.t_in(t), units.y_in(y), units.params_in(p0)
+        if bounds is not None:
+            lo, hi = bounds
+            bounds = (
+                units.params_in(np.broadcast_to(np.asarray(lo, dtype=float), p0.shape)),
+                units.params_in(np.broadcast_to(np.asarray(hi, dtype=float), p0.shape)),
+            )
     base = fit_gls_ar1(model, t, y, p0, bounds=bounds)
-    if base.scale_unavailable:
+    # A residual scale the CALLER's units cannot hold is refused as well: the
+    # amplitude samples would be quantised to a few subnormals (issue #135).
+    sigma_out = base.sigma if units is None else float(units.y_out(base.sigma))
+    if base.scale_unavailable or (base.sigma > 0.0 and not 0.0 < sigma_out < float("inf")):
         # Round-1 review (PR #147). The base fit is a legitimate AICc
         # candidate -- its log-space likelihood is finite -- but its innovation
         # scale is not representable, so there is nothing to draw replicates
@@ -190,7 +211,17 @@ def parametric_bootstrap(
             f"{offset.tolist()} vs resampling SD {spread.tolist()}); an interval "
             "around the optimum would not describe it (finding 2026-11-15)"
         )
-    return samples, theta_hat
+    if units is None:
+        return samples, theta_hat
+    samples_out, held = units.params_out(samples)
+    theta_out, theta_held = units.params_out(theta_hat)
+    if not (held and theta_held):
+        raise RuntimeError(
+            "parametric_bootstrap: a resampled parameter is not representable as "
+            "float64 in the caller's units; no confidence interval is reported "
+            "(issues #204, #206)"
+        )
+    return samples_out, theta_out
 
 
 def _jackknife(
@@ -321,6 +352,12 @@ def bca_ci(
             a = 0.0
         else:
             jk = jackknife_estimates[:, j]
+            # The acceleration is a ratio of third moments, hence free of the
+            # parameter's unit -- but the cubes of deviations near 1e-108 are
+            # not representable. Exact power-of-two rescaling (#206).
+            peak = float(np.max(np.abs(jk))) if jk.size else 0.0
+            if np.isfinite(peak) and peak > 0.0:
+                jk = shift(jk, -int(np.frexp(peak)[1]))
             jk_mean = float(jk.mean())
             num = float(np.sum((jk_mean - jk) ** 3))
             den = 6.0 * float(np.sum((jk_mean - jk) ** 2)) ** 1.5

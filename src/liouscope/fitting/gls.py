@@ -29,8 +29,9 @@ from .car1 import (
     whiten_car1,
     whiten_car1_log_jacobian,
 )
-from .models import characteristic_x_scale, saturation_watch
+from .models import fit_units, saturation_watch, solver_scale
 from .neff import _AR1_SMALL_N, ar1_correlation_corrected
+from .units import shift
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,17 @@ def fit_gls_ar1(
         reason stops at its starting point with ``success=True``. The
         parametric bootstrap therefore disables it (finding 2026-11-15, see
         ``fitting.bootstrap``).
+
+    Notes
+    -----
+    Units (issues #204, #206). For the library models M0 ... M3b the fit runs
+    in reference units (:mod:`liouscope.fitting.units`): neither the time unit
+    nor the amplitude unit of the caller reaches the optimiser, its tolerances
+    or the magnitude cap ``models._MODEL_CLIP``. Only the results carry the
+    caller's units. If float64 cannot hold a fitted parameter there, the fit is
+    reported with ``success=False``. For any OTHER callable the dimension of the
+    parameters is unknown; it is fitted in the caller's time unit, with the
+    residual rescaling and raw fallback of #124 / #134.
     """
     if residual_family not in ("auto", "ar1", "car1"):
         raise ValueError(
@@ -253,6 +265,20 @@ def fit_gls_ar1(
             success=False,
             degenerate=True,
         )
+
+    # From here to the results everything is in reference units (#204, #206).
+    # The change is a power of two, hence exact: a caller in other units (by a
+    # power of two) hands the optimiser the same floats.
+    units = fit_units(model, p.size, t, y)
+    if units is not None:
+        t, y, p = units.t_in(t), units.y_in(y), units.params_in(p)
+        if bounds is not None:
+            lo, hi = bounds
+            bounds = (
+                units.params_in(np.broadcast_to(np.asarray(lo, dtype=float), p.shape)),
+                units.params_in(np.broadcast_to(np.asarray(hi, dtype=float), p.shape)),
+            )
+        y_scale = float(np.max(np.abs(y)))
 
     # Which residual model applies is a property of the GRID, decided once.
     # A uniform grid keeps the historical discrete AR(1) path bit-for-bit; a
@@ -352,10 +378,10 @@ def fit_gls_ar1(
     # representable" and sends the iteration to the raw residuals. A finite
     # rescaled result that merely did not converge is NOT retried: that is a
     # genuine failure, and retrying it raw would re-admit the #124 seed.
-    # Optimiser variables (PR #127, option B). For a model with a
-    # characteristic scale (``characteristic_x_scale``, today M2) the solver
-    # works in the DIMENSIONLESS variables ``z = x / scale`` with
-    # ``x_scale=1``, not in ``x`` with ``x_scale=scale``. The two give the same
+    # Optimiser variables (PR #127, option B; #206). For a library model the
+    # solver works in the DIMENSIONLESS variables ``z = x / scale``
+    # (``models.solver_scale``): M2 with ``x_scale=1``, the others with
+    # ``x_scale="jac"``. Not in ``x`` with ``x_scale=scale``: the two give the same
     # trust-region steps, but SciPy evaluates its ``xtol`` test and its
     # finite-difference steps in the variables it is handed (trf.py: ``xtol *
     # (xtol + |x|)``, unscaled). In ``x`` a rate of 5e-10 next to an
@@ -363,16 +389,16 @@ def fit_gls_ar1(
     # resolved two-rate curve (seed 11): with ``x_scale="jac"`` the M2 rates
     # moved by 2.4e-5 relative under a time unit x 1e6 and by 0.30 under
     # x 1e9 -- reported as ``success=True``; in ``z`` by <= 1.3e-9 for time
-    # units 1e-9..1e9 and amplitudes 1e-150..1e40. Every other model keeps
-    # ``x_scale="jac"`` exactly as before.
-    char_scale = characteristic_x_scale(model, t, y_scale)
+    # units 1e-9..1e9 and amplitudes 1e-150..1e40. A callable outside the
+    # library keeps ``x`` and ``x_scale="jac"`` exactly as before.
+    variables = solver_scale(model, t, y_scale)
 
     def _least_squares(
         fun: Callable[[np.ndarray], np.ndarray], x0: np.ndarray, **kw: Any
     ) -> OptimizeResult:
-        if char_scale is None:
+        if variables is None:
             return least_squares(fun, x0, x_scale="jac", **kw)
-        scale = char_scale
+        scale, x_scale = variables
 
         def fun_z(z: np.ndarray) -> np.ndarray:
             return fun(z * scale)
@@ -380,7 +406,7 @@ def fit_gls_ar1(
         if "bounds" in kw:
             lo, hi = kw["bounds"]
             kw = {**kw, "bounds": (np.asarray(lo, float) / scale, np.asarray(hi, float) / scale)}
-        res = least_squares(fun_z, np.asarray(x0, dtype=float) / scale, x_scale=1.0, **kw)
+        res = least_squares(fun_z, np.asarray(x0, dtype=float) / scale, x_scale=x_scale, **kw)
         res.x = res.x * scale
         return res
 
@@ -433,10 +459,9 @@ def fit_gls_ar1(
         # ``_fit_with_model("M0")`` with 1e-3 noise: rate 1.2993514737..55 at
         # every scale from 1e-150 to 1e100 (seed 1.3245, returned before).
         #
-        # Exception (PR #127, option B): a model listed by
-        # ``characteristic_x_scale`` (M2) is solved in its characteristic
-        # variables instead (``_least_squares``). Its second rate can decouple
-        # from the data, and the column norm of a decoupled rate is ~0 --
+        # Exception (PR #127, option B): M2 is solved with ``x_scale=1`` in
+        # its characteristic variables (``_least_squares``). Its second rate can
+        # decouple from the data, and the column norm of a decoupled rate is ~0 --
         # ``"jac"`` then sends the solver to beta ~ 1e6. The characteristic
         # scale is carried along by ``y -> c*y`` like ``"jac"``, so the
         # invariance above still holds. ``x_scale`` is therefore chosen in
@@ -492,7 +517,20 @@ def fit_gls_ar1(
         y_hat_final = model(t, p)
     if fired:
         success = False
+    # Residuals, likelihood and correlation are formed in reference units, where
+    # their squares cannot leave float64; what is RETURNED is converted here.
+    params_out, representable = (p, True) if units is None else units.params_out(p)
+    if not representable:
+        warnings.warn(
+            "fit_gls_ar1: a fitted parameter is not representable as float64 in "
+            f"the caller's units (reference units: {p.tolist()}); the fit is "
+            "reported as unsuccessful (issues #204, #206).",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        success = False
     residuals_raw = y - y_hat_final
+    residuals_out = residuals_raw if units is None else units.y_out(residuals_raw)
     n_resid = residuals_raw.size
     if n_resid <= _AR1_SMALL_N:
         warnings.warn(
@@ -522,6 +560,7 @@ def fit_gls_ar1(
         # the exact and conditional likelihoods and biases cross-model AICc
         # (each model fits its own rho) toward under-fitting high-rho models.
         jac = 0.5 * float(np.log(max(1.0 - rho * rho, 1.0e-12)))
+    theta_out = theta if units is None else float(shift(theta, -units.time))
     # ``estimate_car1_theta`` maximises the stationary likelihood reported
     # below, first residual included (PR #127 review, route taken from PR #157),
     # so the rate AICc counts was fitted to the likelihood AICc consumes.
@@ -536,22 +575,29 @@ def fit_gls_ar1(
             stacklevel=2,
         )
         return GLSFitOutput(
-            params=p,
-            residuals=residuals_raw,
+            params=params_out,
+            residuals=residuals_out,
             rho_ar1=rho,
             sigma=float("nan"),
             log_likelihood=float("nan"),
             success=False,
             saturated=tuple(sorted(fired)),
             likelihood_degenerate=True,
-            theta_car1=theta,
+            theta_car1=theta_out,
         )
 
+    # Density of the CALLER's data: ``y = 2**e u`` shifts ``log sigma`` by
+    # ``e ln 2`` and the log-likelihood by ``-n e ln 2``. Zero for a curve
+    # already in reference units, and common to all candidates of a selection.
+    log_unit = 0.0 if units is None else units.amplitude * math.log(2.0)
     log_sigma = 0.5 * (log_rss - math.log(n))
     try:
         sigma = float(math.exp(log_sigma))
     except OverflowError:
         sigma = float("inf")
+    if units is not None:
+        sigma = float(units.y_out(sigma))
+        log_sigma += log_unit
     scale_unavailable = not math.isfinite(sigma) or sigma <= 0.0
     if scale_unavailable:
         # ROUND-1 REVIEW (PR #147). This branch used to return
@@ -596,15 +642,15 @@ def fit_gls_ar1(
     # on a uniform one (merge of PR #127 with issue #135). The profile
     # likelihood is evaluated directly from log(RSS), not by squaring
     # ``sigma`` or materialising RSS.
-    log_lik = gaussian_log_likelihood(whitened) + jac
+    log_lik = gaussian_log_likelihood(whitened) + jac - n * log_unit
     return GLSFitOutput(
-        params=p,
-        residuals=residuals_raw,
+        params=params_out,
+        residuals=residuals_out,
         rho_ar1=rho,
         sigma=float("nan") if scale_unavailable else sigma,
         log_likelihood=log_lik,
         success=success,
-        theta_car1=theta,
+        theta_car1=theta_out,
         saturated=tuple(sorted(fired)),
         scale_unavailable=scale_unavailable,
     )

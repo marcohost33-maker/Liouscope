@@ -28,11 +28,14 @@ from ..fitting.gls import _whiten as _whiten_ar1
 from ..fitting.gls import fit_gls_ar1
 from ..fitting.models import (
     ALPHA_SEED_FLOOR_FRAC,
+    AMPLITUDE_PARAMS,
     M0,
     M1,
     M2,
+    RATE_PARAMS,
     M3a,
     M3b,
+    fit_units,
     initial_guess_m0,
     initial_guess_m1,
     initial_guess_m2,
@@ -40,6 +43,7 @@ from ..fitting.models import (
 )
 from ..fitting.neff import estimate_neff_geyer
 from ..fitting.prony import prony_seed
+from ..fitting.units import shift, unit_exponents
 from ..numerics.kronecker import unvec, vec
 from ..numerics.linalg import support_check
 from ..numerics.norms import scaled_euclidean_norm
@@ -1007,33 +1011,9 @@ def _beta_from_params(model_name: str, params: np.ndarray) -> float:
 
 
 _MODEL_FUNCTIONS = {"M0": M0, "M1": M1, "M2": M2, "M3a": M3a, "M3b": M3b}
-# Which parameters of each model carry the units of the curve. Every model is
-# homogeneous of degree one in exactly these, ``model(t, D_c p) = c model(t, p)``
-# with ``D_c`` multiplying the flagged entries by ``c`` (M3a's ``B`` is an
-# amplitude per time). ``_attainable_residual_norm`` uses this to continue
-# the optimisation in the curve's own units (PR #193 review, relaxation.py:1291);
-# ``tests/test_pr193_model_selection_scale.py`` checks the homogeneity.
-_AMPLITUDE_PARAMS: dict[Callable[[np.ndarray, np.ndarray], np.ndarray], tuple[bool, ...]] = {
-    M0: (True, False),
-    M1: (True, False, True),
-    M2: (True, False, True, False),
-    M3a: (True, True, False),
-    M3b: (True, False, False, False),
-}
-# Which parameters carry the INVERSE time unit (PR #193 review,
-# relaxation.py:1195). Every model is invariant under ``t -> t / c`` together
-# with ``D'_c p``, ``model(t / c, D'_c p) = model(t, p)``, where ``D'_c``
-# multiplies the flagged entries by ``c``: the decay rates and M3b's
-# ``omega`` are rates, M3a's ``B`` is an amplitude per time (it is flagged in
-# both tables), M3b's phase ``phi`` is dimensionless.
-# ``tests/test_pr193_continuation_time_unit.py`` checks the invariance.
-_RATE_PARAMS: dict[Callable[[np.ndarray, np.ndarray], np.ndarray], tuple[bool, ...]] = {
-    M0: (False, True),
-    M1: (False, True, False),
-    M2: (False, True, False, True),
-    M3a: (False, True, True),
-    M3b: (False, True, True, False),
-}
+# Units of the model parameters; the tables live beside the models.
+_AMPLITUDE_PARAMS = AMPLITUDE_PARAMS
+_RATE_PARAMS = RATE_PARAMS
 # Evaluation budget of the continued optimisation in
 # ``_attainable_residual_norm``. A latency guard, not a statistical choice:
 # measured on V1, V3 and V5 (both curves) the continuation used 2 to 49
@@ -1361,9 +1341,24 @@ def _rank_candidates(
             winner = next(iter(selectable))
         return winner, (winner,)
     winner = choose_model({n: fr.aicc for n, fr in finite.items()})
+    # Everything below is formed in the reference units of the fit (#204, #206;
+    # ``fitting.units``): curve, data error, times, parameters and the CAR(1)
+    # rate. In the caller's units the model values of a curve above 1e100 meet
+    # the magnitude cap of ``fitting.models`` and residuals below 1e-308 lose
+    # their digits, which moved the ranking with the unit. The bands are ratios,
+    # so nothing has to be converted back.
+    t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     n_obs = int(y.size)
-    error_norm = float(data_error) * float(np.sqrt(n_obs))
+    t_exponent, y_exponent = unit_exponents(t, y)
+    params_ref: dict[str, np.ndarray] = {}
+    for name, fr in finite.items():
+        params = np.asarray(fr.params, dtype=float)
+        units = fit_units(_MODEL_FUNCTIONS[name], params.size, t, y)
+        params_ref[name] = params if units is None else units.params_in(params)
+    t = shift(t, -t_exponent)
+    y = shift(y, -y_exponent)
+    error_norm = float(shift(data_error, -y_exponent)) * float(np.sqrt(n_obs))
 
     def band(name: str, polish: bool) -> tuple[float, float]:
         fr = finite[name]
@@ -1373,8 +1368,9 @@ def _rank_candidates(
         # norms of M0 and M3a differ by 10 %, their AICc by 103 -- the AR(1)
         # whitening removes the smooth common part, so a raw-norm band was
         # 4x too narrow and the flip survived.
-        theta = float(fr.residual_theta_car1)
+        theta = float(shift(fr.residual_theta_car1, t_exponent))
         rho = float(fr.residual_ar1_rho)
+        params = params_ref[name]
         if np.isfinite(theta):
             def whiten(v: np.ndarray) -> np.ndarray:
                 return whiten_car1(v, t, theta)
@@ -1384,7 +1380,7 @@ def _rank_candidates(
         else:
             return float("inf"), float("nan")
         with np.errstate(all="ignore"):
-            resid = y - _MODEL_FUNCTIONS[name](t, fr.params)
+            resid = y - _MODEL_FUNCTIONS[name](t, params)
             w_resid = whiten(resid)
             # Scaled, not ``np.linalg.norm`` (PR #193 review): the band reads
             # only the RATIOS ``||W delta|| / ||W r||`` and attainable /
@@ -1393,7 +1389,7 @@ def _rank_candidates(
             # all candidates tied and a resolved M2 curve selected M0.
             w_resid_norm = scaled_euclidean_norm(w_resid)
             attainable = (
-                _attainable_residual_norm(_MODEL_FUNCTIONS[name], t, y, fr.params, whiten)
+                _attainable_residual_norm(_MODEL_FUNCTIONS[name], t, y, params, whiten)
                 if polish
                 else w_resid_norm
             )

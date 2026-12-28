@@ -60,6 +60,9 @@ def test_unrepresentable_rescaling_falls_back_instead_of_dropping_the_fit(
 ) -> None:
     """PR #134: the #124 rescaling must not withhold a fit the raw problem makes.
 
+    A callable outside the library: since #204 the library models are fitted in
+    reference units and do not reach the fallback at any scale (next test).
+
     With a FREE amplitude parameter the rescaled Jacobian and cost carry the
     same ``1/scale`` factor as the residual. Measured on the merge of #124 into
     main: ``_fit_with_model("M0")`` overflowed inside SciPy at these scales and
@@ -73,20 +76,28 @@ def test_unrepresentable_rescaling_falls_back_instead_of_dropping_the_fit(
     only through the floating-point-event arm (measured: with ``events``
     removed from the check, 1e-155 .. 1e-305 report ``success=False``).
     """
-    import warnings
+    y = scale * np.exp(-_TRUE_RATE * _T)
+    fit, messages = _recorded(fit_gls_ar1, _free_amplitude, _T, y, np.array([scale, _TRUE_RATE]))
+    assert any(_FALLBACK in m for m in messages), messages
+    assert fit.success
+    assert np.isfinite(fit.log_likelihood)
+    assert fit.params[1] == pytest.approx(_TRUE_RATE, rel=1.0e-7)
 
+
+@pytest.mark.parametrize("scale", [1.0e-310, 1.0e-160, 1.0e160, 1.0e300])
+def test_library_model_needs_no_fallback_at_any_amplitude(scale: float) -> None:
+    """#204: M0 runs in reference units, so the raw fallback is not reached and
+    1e160 / 1e300, which failed closed before, are ordinary curves. At 1e-310
+    the DATA are subnormal (about 1e-14 relative resolution)."""
     from liouscope.diagnostics import relaxation as relaxation_mod
 
-    y = scale * np.exp(-_TRUE_RATE * _T)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        fit_result, _ = relaxation_mod._fit_with_model("M0", _T, y)
-    assert any(
-        "not representable as float64 at the" in str(w.message) for w in caught
-    ), [str(w.message) for w in caught]
-    assert fit_result.success
+    y = np.exp(-_TRUE_RATE * _T) * (1.0 + 1.0e-3 * _NOISE)
+    (ref, _), _ = _recorded(relaxation_mod._fit_with_model, "M0", _T, y)
+    (fit_result, _), messages = _recorded(relaxation_mod._fit_with_model, "M0", _T, scale * y)
+    assert not any(_FALLBACK in m for m in messages), messages
+    assert ref.success and fit_result.success
     assert np.isfinite(fit_result.aicc)
-    assert fit_result.params[1] == pytest.approx(_TRUE_RATE, rel=1.0e-7)
+    assert fit_result.params[1] == pytest.approx(ref.params[1], rel=1.0e-8)
 
 
 # --------------------------------------------------------------------------
@@ -120,17 +131,14 @@ def test_large_amplitude_fails_closed_without_leaking_the_private_exception(
     Measured on 7ad4829: the residual detector also ran on the RAW residuals,
     whose whitening overflows here although they are finite, and its private
     ``ArithmeticError`` escaped both public entry points (20/20 cases).
-    """
-    from liouscope.diagnostics import relaxation as relaxation_mod
 
+    Only a callable outside the library still fails here. The library's M0 used
+    to fail as well (``_MODEL_CLIP`` = 1e100); since #204 it is fitted, see
+    ``test_library_model_needs_no_fallback_at_any_amplitude``.
+    """
     y = scale * np.exp(-_TRUE_RATE * _T)
     fit, _ = _recorded(fit_gls_ar1, _free_amplitude, _T, y, np.array([scale, 0.2]))
     assert not fit.success
-    (fit_result, _), _ = _recorded(
-        relaxation_mod._fit_with_model, "M0", _T, y * (1.0 + 1.0e-3 * _NOISE)
-    )
-    assert not fit_result.success
-    assert np.isinf(fit_result.aicc)
 
 
 def test_benign_model_float_event_does_not_trigger_the_fallback() -> None:

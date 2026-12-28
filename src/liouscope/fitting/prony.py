@@ -14,6 +14,8 @@ import warnings
 
 import numpy as np
 
+from .units import shift, unit_exponents
+
 # Fallback seed rates are GRID-RELATIVE (sixteenth review round; the #108
 # class of defect, same pattern as ``ALPHA_SEED_FLOOR_FRAC`` /
 # ``M3A_SLOPE_SEED_FRAC`` in ``fitting.models``). ``beta`` and ``omega`` carry
@@ -94,7 +96,22 @@ def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float
     companion-root step fails or produces a non-finite result (near-singular
     or degenerate data), we emit a ``RuntimeWarning`` and return the safe
     default seed instead of propagating the exception or garbage.
+
+    Evaluated in reference units (:mod:`liouscope.fitting.units`; #204, #206),
+    so the amplitude floor and the rank cutoffs of the two least-squares solves
+    do not depend on the caller's units.
     """
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    e_t, e_y = unit_exponents(t, y)
+    A, beta, omega, phi = _prony_seed(shift(t, -e_t), shift(y, -e_y))
+    return (
+        float(shift(A, e_y)), float(shift(beta, -e_t)), float(shift(omega, -e_t)), float(phi)
+    )
+
+
+def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float]:
+    """:func:`prony_seed` in the units it is given."""
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     if t.size < 6:
@@ -139,7 +156,7 @@ def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float
         # usable Hankel system, so the grid-relative fallback stands.
         head = _uniform_prefix_length(t)
         if head >= _MIN_UNIFORM_PREFIX:
-            return prony_seed(t[:head], y[:head])
+            return _prony_seed(t[:head], y[:head])
         amp = float(np.max(np.abs(y)))
         rate = _fallback_rate(t)
         return amp, rate, rate, 0.0
@@ -168,7 +185,7 @@ def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float
         warnings.warn(
             f"Prony seed estimation failed ({exc}); using default seed.",
             RuntimeWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
         return _default_seed(t, y)
     # Pick a conjugate pair (or the closest-to-unit-circle root)
@@ -191,7 +208,10 @@ def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float
     rhs, *_ = np.linalg.lstsq(basis, y, rcond=None)
     A_est = float(np.hypot(rhs[0], rhs[1]))
     phi = float(np.arctan2(-rhs[1], rhs[0]))
-    if A_est < 1.0e-12:
-        A_est = float(np.max(np.abs(y)))
+    # Relative to the curve (#204): an absolute 1e-12 also catches a good
+    # estimate of a curve of amplitude 1e-15.
+    peak = float(np.max(np.abs(y)))
+    if A_est < 1.0e-12 * peak:
+        A_est = peak
     floor = _rate_floor(t)
     return A_est, max(beta, floor), max(omega, floor), phi
