@@ -208,10 +208,9 @@ def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, floa
     rhs, *_ = np.linalg.lstsq(basis, y, rcond=None)
     A_est = float(np.hypot(rhs[0], rhs[1]))
     phi = float(np.arctan2(-rhs[1], rhs[0]))
-    # Relative to the curve (#204): an absolute 1e-12 also catches a good
-    # estimate of a curve of amplitude 1e-15.
-    peak = float(np.max(np.abs(y)))
-    if A_est < 1.0e-12 * peak:
-        A_est = peak
+    # In reference units (``max|y|`` in [1, 2)). On a raw curve of amplitude
+    # 1e-15 this floor replaced a good estimate (#204).
+    if A_est < 1.0e-12:
+        A_est = float(np.max(np.abs(y)))
     floor = _rate_floor(t)
     return A_est, max(beta, floor), max(omega, floor), phi
