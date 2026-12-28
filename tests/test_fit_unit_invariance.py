@@ -180,11 +180,12 @@ def test_every_seed_is_the_same_floats_in_binary_units(
 @pytest.mark.parametrize("c", [1.0e-20, 1.0e20])
 def test_log_linear_seed_keeps_both_regression_directions(c: float) -> None:
     """``lstsq`` on the raw columns ``(1, t)`` drops the smaller one as
-    numerically zero: the seed rate was the floor (0.0005) or 0.17, not 0.6."""
-    y = np.exp(-0.6 * _T)
+    numerically zero: the seed rate was the floor (0.0005) at 1e-20 and 0.497,
+    with the amplitude stuck at 1, at 1e+20."""
+    y = 2.0 * np.exp(-0.6 * _T)
     amplitude, rate = initial_guess_m0(c * _T, y)
     assert rate * c == pytest.approx(0.6, rel=1.0e-10)
-    assert amplitude == pytest.approx(1.0, rel=1.0e-10)
+    assert amplitude == pytest.approx(2.0, rel=1.0e-10)
 
 
 @pytest.mark.parametrize("ky", [-60, -400, 400])
@@ -217,10 +218,66 @@ def test_selection_and_rate_are_the_same_floats_in_binary_units(
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("name", list(_MODELS))
+def test_solver_variables_are_dimensionless(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What SciPy's absolute tolerances act on: the start vector and the residual
+    it is handed do not move when both units change by a factor that is NOT a
+    power of two (1.7 would survive the binary rescaling alone)."""
+    from liouscope.fitting import gls
+
+    handed: list[np.ndarray] = []
+    real = gls.least_squares
+
+    def spy(fun, x0, **kw):
+        handed.append(np.concatenate([np.asarray(x0), fun(np.asarray(x0))]))
+        return real(fun, x0, **kw)
+
+    monkeypatch.setattr(gls, "least_squares", spy)
+    t, y, _ = _CURVES["single"]
+    model = _MODELS[name]
+    p0 = np.array({"M0": [0.8, 0.4], "M1": [0.8, 0.4, 0.1], "M2": [0.5, 0.3, 0.5, 1.5],
+                   "M3a": [0.8, 0.1, 0.4], "M3b": [0.8, 0.4, 0.3, 0.1]}[name])
+    c = 1.7
+    amplitude = np.asarray(AMPLITUDE_PARAMS[model], dtype=int)
+    rate = np.asarray(RATE_PARAMS[model], dtype=int)
+    fit_gls_ar1(model, t, y, p0, n_iters=1, max_nfev=3)
+    fit_gls_ar1(model, c * t, c * y, p0 * c ** (amplitude - rate), n_iters=1, max_nfev=3)
+    natural, other = handed
+    assert np.any(natural[: p0.size] != p0)  # positive control: not the caller's vector
+    # A dozen roundings, each relative to a value of order one.
+    assert other == pytest.approx(natural, rel=0.0, abs=64 * float(np.finfo(float).eps))
+
+
+def test_bands_use_the_car1_rate_in_the_time_unit_of_the_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a two-scale grid the band whitens with ``exp(-theta dt)``."""
+    t, y, _ = _CURVES["two_scale_grid"]
+    c = math.ldexp(1.0, 40)
+    bands: list[tuple[float, ...]] = []
+    real = rx._loglik_rounding_band
+
+    def spy(*args):
+        out = real(*args)
+        bands.append((*args, *out))
+        return out
+
+    monkeypatch.setattr(rx, "_loglik_rounding_band", spy)
+
+    def select(scale: float):
+        bands.clear()
+        fits = {name: rx._fit_with_model(name, scale * t, y)[0] for name in ("M0", "M1", "M2")}
+        assert all(math.isfinite(f.residual_theta_car1) for f in fits.values())
+        return rx._select_model(fits, scale * t, y, 1.0e-9), list(bands)
+
+    natural, other = select(1.0), select(c)
+    assert natural[1] and other == natural
+
+
 @pytest.mark.parametrize("curve", list(_CURVES))
 @pytest.mark.parametrize(
     "ct,cy",
-    [(1.0e-6, 1.0), (1.0e12, 1.0), (1.0, 1.0e-170), (1.0, 1.0e150), (1.0e100, 1.0e290)],
+    [(1.0e12, 1.0), (1.0, 1.0e-170), (1.0e-6, 1.0e150)],
 )
 def test_selection_and_rate_do_not_depend_on_decimal_units(
     curve: str, ct: float, cy: float

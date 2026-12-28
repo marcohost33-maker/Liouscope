@@ -60,7 +60,7 @@ def test_p_value_matches_scipy_chi2():
 
 @pytest.mark.parametrize("k", [-900, -565, -40, 40, 500, 900])
 def test_whiteness_does_not_depend_on_the_unit_of_the_residuals(k: int) -> None:
-    """#204: below ~1e-11 a strongly correlated series was reported as white."""
+    """#204: the correlated series was reported as white at 1e-13 and at 1e160."""
     rng = np.random.default_rng(7)
     white = rng.standard_normal(200)
     correlated = np.cumsum(white)

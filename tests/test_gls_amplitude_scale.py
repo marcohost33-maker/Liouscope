@@ -91,7 +91,7 @@ def test_unrepresentable_rescaling_falls_back_instead_of_dropping_the_fit(
 def test_library_model_needs_no_fallback_at_any_amplitude(scale: float) -> None:
     """#204: M0 runs in reference units, so the raw fallback is not reached and
     1e160 / 1e300, which failed closed before, are ordinary curves. At 1e-310
-    the DATA are subnormal (about 1e-14 relative resolution)."""
+    the DATA are subnormal (about 5e-14 relative resolution)."""
     from liouscope.diagnostics import relaxation as relaxation_mod
 
     y = np.exp(-_TRUE_RATE * _T) * (1.0 + 1.0e-3 * _NOISE)

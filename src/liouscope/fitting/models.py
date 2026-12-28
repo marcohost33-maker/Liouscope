@@ -271,8 +271,9 @@ def initial_guess_m0(t: np.ndarray, y: np.ndarray) -> np.ndarray:
 
     The regression runs in reference units (#206): ``lstsq`` drops a direction
     whose singular value is below ``eps * max(M, N)`` of the largest one, and
-    the design columns are ``1`` and ``t``. On times of order 1e-20 it dropped
-    the slope, on times of order 1e+20 the intercept.
+    the design columns are ``1`` and ``t``. Measured on ``2 exp(-0.6 t)``: with
+    times x 1e-20 the slope was dropped (seed rate 0.0005, the floor), with times
+    x 1e+20 the intercept (seed rate 0.497 at ``A = 1``).
     """
     e_t, e_y = unit_exponents(t, y)
     A_unit, alpha_unit = _log_linear_seed(

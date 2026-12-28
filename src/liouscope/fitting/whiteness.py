@@ -65,9 +65,10 @@ def _autocorrelations(x: np.ndarray, m: int) -> np.ndarray:
     x = np.asarray(x, dtype=float)
     n = x.size
     # Autocorrelations are ratios, so the unit of ``x`` must not matter (#204).
-    # The guard below used the floor ``max(scale, 1.0)``: with residuals under
-    # about 1e-11 every series, however correlated, counted as constant and
-    # therefore as white. Exact power-of-two rescaling to a peak in [1, 2).
+    # The guard below used the floor ``max(scale, 1.0)``: at a centred RMS under
+    # ``1e-10 / sqrt(n)`` every series, however correlated, counted as constant
+    # and therefore as white. So did one whose squares overflow. Exact
+    # power-of-two rescaling to a peak in [1, 2).
     x = shift(x, -unit_exponents(x, x)[1])
     xc = x - x.mean()
     denom = float(np.dot(xc, xc))
