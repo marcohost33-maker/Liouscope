@@ -77,7 +77,10 @@ def test_unrepresentable_rescaling_falls_back_instead_of_dropping_the_fit(
     removed from the check, 1e-155 .. 1e-305 report ``success=False``).
     """
     y = scale * np.exp(-_TRUE_RATE * _T)
-    fit, messages = _recorded(fit_gls_ar1, _free_amplitude, _T, y, np.array([scale, _TRUE_RATE]))
+    # Started next to the optimum, as the log-linear seed is: the raw problem at
+    # this amplitude returns its start (#124). The offset keeps the residual > 0.
+    p0 = np.array([scale, _TRUE_RATE * (1.0 + 1.0e-8)])
+    fit, messages = _recorded(fit_gls_ar1, _free_amplitude, _T, y, p0)
     assert any(_FALLBACK in m for m in messages), messages
     assert fit.success
     assert np.isfinite(fit.log_likelihood)

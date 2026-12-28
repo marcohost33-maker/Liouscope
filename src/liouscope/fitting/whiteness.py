@@ -35,6 +35,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import stats
 
+from .units import shift, unit_exponents
+
 
 @dataclass(frozen=True, slots=True)
 class WhitenessResult:
@@ -62,6 +64,11 @@ def _autocorrelations(x: np.ndarray, m: int) -> np.ndarray:
     """Biased sample autocorrelations ``rho_1..rho_m`` of a 1-D series."""
     x = np.asarray(x, dtype=float)
     n = x.size
+    # Autocorrelations are ratios, so the unit of ``x`` must not matter (#204).
+    # The guard below used the floor ``max(scale, 1.0)``: with residuals under
+    # about 1e-11 every series, however correlated, counted as constant and
+    # therefore as white. Exact power-of-two rescaling to a peak in [1, 2).
+    x = shift(x, -unit_exponents(x, x)[1])
     xc = x - x.mean()
     denom = float(np.dot(xc, xc))
     # Scale-aware zero-variance guard. A (near-)constant series has centred
@@ -70,7 +77,7 @@ def _autocorrelations(x: np.ndarray, m: int) -> np.ndarray:
     # would be *normalised* into spurious O(1) autocorrelations (a constant
     # would look strongly correlated). Treat it as perfectly white instead.
     scale = float(np.dot(x, x))
-    if denom <= 1e-20 * max(scale, 1.0):
+    if denom <= 1e-20 * scale:
         return np.zeros(m, dtype=float)
     out = np.empty(m, dtype=float)
     for k in range(1, m + 1):

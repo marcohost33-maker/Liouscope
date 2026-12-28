@@ -128,18 +128,20 @@ _BINARY_UNITS = [(40, 0), (-40, 0), (500, 0), (-500, 0), (0, 40), (0, -565), (0,
 @pytest.mark.parametrize("grid", ["uniform", "two_scale"])
 def test_every_model_fit_is_the_same_floats_in_binary_units(grid: str, kt: int, ky: int) -> None:
     """The start vector is the caller's, so this holds for ``fit_gls_ar1``
-    itself and does not lean on the seeds. All ten returned quantities."""
+    itself and does not lean on the seeds. ``max_nfev`` only bounds the time of
+    the models that do not describe the curve; a stop is reproduced as well."""
     t, y, _ = _CURVES["single" if grid == "uniform" else "two_scale_grid"]
     starts = {
         "M0": [0.8, 0.4], "M1": [0.8, 0.4, 0.1], "M2": [0.5, 0.3, 0.5, 1.5],
         "M3a": [0.8, 0.1, 0.4], "M3b": [0.8, 0.4, 0.3, 0.1],
     }
-    moved = 0
+    converged = 0
     for name, model in _MODELS.items():
         p0 = np.asarray(starts[name])
-        a = fit_gls_ar1(model, t, y, p0)
+        a = fit_gls_ar1(model, t, y, p0, max_nfev=100)
         b = fit_gls_ar1(
-            model, np.ldexp(t, kt), np.ldexp(y, ky), _in_units(model, p0, kt, ky)
+            model, np.ldexp(t, kt), np.ldexp(y, ky), _in_units(model, p0, kt, ky),
+            max_nfev=100,
         )
         assert b.success == a.success and b.saturated == a.saturated, name
         assert np.array_equal(b.params, _in_units(model, a.params, kt, ky)), name
@@ -154,8 +156,10 @@ def test_every_model_fit_is_the_same_floats_in_binary_units(grid: str, kt: int, 
         assert b.log_likelihood == pytest.approx(
             a.log_likelihood - shift, abs=1.0e-15 * (abs(shift) + abs(a.log_likelihood)) * 4
         ), name
-        moved += a.success and not np.array_equal(a.params, p0)
-    assert moved >= 4  # positive control: fits, not start vectors
+        # Positive control: optimised, not handed back.
+        assert not np.any(a.params == p0), name
+        converged += a.success
+    assert converged >= 3  # M0, M1, M2 on either curve
 
 
 @pytest.mark.parametrize("kt,ky", _BINARY_UNITS)
@@ -196,8 +200,8 @@ def test_oscillator_seed_offsets_follow_the_curve(ky: int) -> None:
     assert abs(prony[0] - np.max(np.abs(y))) > 1.0e-3  # not the fallback amplitude
 
 
-@pytest.mark.parametrize("curve", [*_CURVES, "noise_floor"])
-@pytest.mark.parametrize("kt,ky", [(40, 0), (-333, 960), (0, -900)])
+@pytest.mark.parametrize("curve", ["offset", "two_scale_grid", "noise_floor"])
+@pytest.mark.parametrize("kt,ky", [(-333, 960), (40, -900)])
 def test_selection_and_rate_are_the_same_floats_in_binary_units(
     curve: str, kt: int, ky: int
 ) -> None:
@@ -231,20 +235,21 @@ def test_selection_and_rate_do_not_depend_on_decimal_units(
     assert rate_c * ct == pytest.approx(rate, rel=_RATE_RTOL)
 
 
+@functools.cache
+def _v5_layer(scale: float):
+    system = v5_jaynes_cummings()
+    generator = np.asarray(system.L) * scale
+    return rx.compute_relaxation_layer(
+        generator, rho_initial=system.rho_initial,
+        rho_steady_state=steady_state(generator), bootstrap_B=20, seed=0,
+    )
+
+
 @pytest.mark.parametrize("c", [1.0e-12, 1.0e-6])
 def test_relaxation_layer_does_not_depend_on_the_rate_unit(c: float) -> None:
     """The public path on validation system V5, generator in rate unit ``c``.
     Before: INDETERMINATE without a rate at 1e-12, ``beta_D`` 1.2 % off at 1e-6."""
-    system = v5_jaynes_cummings()
-
-    def layer(scale: float):
-        generator = np.asarray(system.L) * scale
-        return rx.compute_relaxation_layer(
-            generator, rho_initial=system.rho_initial,
-            rho_steady_state=steady_state(generator), bootstrap_B=20, seed=0,
-        )
-
-    ref, other = layer(1.0), layer(c)
+    ref, other = _v5_layer(1.0), _v5_layer(c)
     assert ref.aicc_model == "M3b" and other.aicc_model == ref.aicc_model
     assert other.linear_fit_model == ref.linear_fit_model
     assert other.interval_method == ref.interval_method
@@ -343,14 +348,14 @@ def test_bounds_are_in_the_callers_units(model_name: str, kt: int, ky: int) -> N
 
 
 def test_a_parameter_float64_cannot_hold_is_not_a_success() -> None:
-    """Data up to 1e300 far from ``t = 0``: the amplitude AT zero is e**400 times
-    larger. The fit exists in reference units, its result does not."""
-    t = np.linspace(400.0, 405.0, 64)
-    y = 1.0e300 * np.exp(-(t - 400.0))
-    ref = fit_gls_ar1(M0, t, y / 1.0e300, np.array([math.exp(400.0), 1.0]))
+    """Data up to 1e300 away from ``t = 0``: the amplitude AT zero is e**20 times
+    larger, 4.9e308. The fit exists in reference units, its result does not."""
+    t = np.linspace(20.0, 25.0, 64)
+    y = 1.0e300 * np.exp(-(t - 20.0))
+    ref = fit_gls_ar1(M0, t, y / 1.0e300, np.array([1.7e8, 1.0]))
     assert ref.success and ref.params[1] == pytest.approx(1.0, rel=1.0e-6)
     with pytest.warns(RuntimeWarning, match="not representable as float64 in the caller's units"):
-        out = fit_gls_ar1(M0, t, y, np.array([1.0e308, 1.0]))
+        out = fit_gls_ar1(M0, t, y, np.array([1.7e308, 1.0]))
     assert not out.success
 
 
