@@ -532,6 +532,8 @@ _U = np.linspace(0.0, 5.0, 64)
 _LATE = {
     "M0": lambda u: np.exp(-u),
     "M1": lambda u: np.exp(-u) + 0.2,
+    "M2": lambda u: np.exp(-0.95 * u) - 0.9 * np.exp(-3.02 * u),
+    "M3a": lambda u: (1.0 + 0.4 * u) * np.exp(-u),
     "M3b": lambda u: np.exp(-u) * np.cos(2.0 * u + 0.3),
 }
 
@@ -547,7 +549,7 @@ def _late(name: str, start: float, scale: float) -> tuple[np.ndarray, np.ndarray
     "start,scale",
     [(400.0, 1.0e-170), (715.0, 1.0e-300), (715.0, 1.0e-10), (740.0, 1.0e-300)],
 )
-@pytest.mark.parametrize("name", list(_LATE))
+@pytest.mark.parametrize("name", ["M0", "M3b"])
 def test_late_window_fit_equals_the_fit_at_the_origin(
     name: str, start: float, scale: float
 ) -> None:
@@ -564,6 +566,39 @@ def test_late_window_fit_equals_the_fit_at_the_origin(
     assert late.params[1] == pytest.approx(near.params[1], rel=1.0e-5)
     assert np.linalg.norm(late.residuals / scale) == pytest.approx(
         np.linalg.norm(near.residuals / scale), rel=1.0e-6
+    )
+    again = (y - _MODELS[name](t, late.params)) / scale
+    assert np.max(np.abs(again - late.residuals / scale)) < 1.0e-9
+
+
+def _moved(name: str, p: np.ndarray, start: float) -> np.ndarray:
+    """Parameters of the same curve when its window is moved from 0 to ``start``."""
+    q = np.array(p, dtype=float)
+    if name == "M2":
+        q[[0, 2]] *= np.exp(q[[1, 3]] * start)
+    elif name == "M3a":
+        q[:2] = np.array([q[0] - q[1] * start, q[1]]) * np.exp(q[2] * start)
+    else:
+        q[0] *= np.exp(q[1] * start)
+        if name == "M3b":
+            q[3] -= q[2] * start
+    return q
+
+
+@pytest.mark.parametrize("name", list(_LATE))
+def test_every_model_holds_its_optimum_on_a_late_window(name: str) -> None:
+    """A start far from the optimum is a matter of convergence (M1, M2 and M3a
+    are ill-conditioned there: ``A`` follows the rate as ``exp(rate * start)``).
+    That the optimum itself is a successful fit is a matter of representation."""
+    start, scale = 230.0 if name == "M2" else 600.0, 1.0e-270
+    t, y = _late(name, start, scale)
+    first = _SEEDS["prony" if name == "M3b" else name](t - start, y)
+    near = fit_gls_ar1(_MODELS[name], t - start, y, first)
+    assert near.success
+    late = fit_gls_ar1(_MODELS[name], t, y, _moved(name, near.params, start))
+    assert late.success
+    assert np.linalg.norm(late.residuals / scale) == pytest.approx(
+        np.linalg.norm(near.residuals / scale), rel=1.0e-3
     )
     again = (y - _MODELS[name](t, late.params)) / scale
     assert np.max(np.abs(again - late.residuals / scale)) < 1.0e-9
@@ -606,7 +641,9 @@ def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
     assert result.fit_success and result.accept
     near = holdout_validate(M0, t - 715.0, y * 1.0e300, np.array([1.0, 1.0]))
     assert result.ratio == pytest.approx(near.ratio, rel=1.0e-3)
-    assert rx._dominant_rate(t, y)[1] == rx._dominant_rate(t - 715.0, y)[1]
+    rate, model = rx._dominant_rate(t, y)
+    assert model == "M0" and rate == pytest.approx(1.0, rel=2.0e-3)
+    assert rx._dominant_rate(t, np.ldexp(y, 300)) == (rate, model)
 
 
 def test_models_keep_their_digits_where_the_exponential_is_subnormal() -> None:

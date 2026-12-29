@@ -460,7 +460,10 @@ abstract: >-
 # window of length 5 keep their values bit for bit, elsewhere the optimiser stops
 # at a slightly different point and a selection the unit had decided can change.
 # A fit whose parameters or residual rate float64 cannot express in the caller's
-# units is reported as unsuccessful. MANIFEST_SCHEMA is unchanged.
+# units is reported as unsuccessful. Outside the optimiser the model functions
+# M0 ... M3b no longer cap their values at 1e100, so a result can be evaluated in
+# the caller's units; windows that start hundreds of decay times after t = 0 are
+# fitted in units that hold their amplitude at t = 0. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad
