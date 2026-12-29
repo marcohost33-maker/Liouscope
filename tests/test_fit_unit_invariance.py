@@ -573,6 +573,18 @@ def test_late_window_fit_equals_the_fit_at_the_origin(
     assert np.max(np.abs(again - late.residuals / scale)) < 1.0e-9
 
 
+@pytest.mark.parametrize("start", [715.0, 900.0])
+def test_prony_seed_describes_a_late_window(start: float) -> None:
+    """The fit can recover from a bad seed, so the seed is judged by itself: the
+    curve it gives is the one the seed of the same window at 0 gives."""
+    t, y = _late("M3b", start, 1.0e-300)
+    near = np.asarray(prony_seed(t - start, y))
+    late = np.asarray(prony_seed(t, y))
+    expected = M3b(t - start, near) * 1.0e300
+    assert np.max(np.abs(expected)) > 0.5
+    assert np.max(np.abs(M3b(t, late) * 1.0e300 - expected)) < 1.0e-8
+
+
 def _moved(name: str, p: np.ndarray, start: float) -> np.ndarray:
     """Parameters of the same curve when its window is moved from 0 to ``start``."""
     q = np.array(p, dtype=float)
