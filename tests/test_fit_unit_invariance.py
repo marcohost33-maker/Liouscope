@@ -18,6 +18,7 @@ Every case enters at a public function: ``fit_gls_ar1``, the seeds,
 from __future__ import annotations
 
 import dataclasses
+import decimal
 import functools
 import math
 import warnings
@@ -46,8 +47,14 @@ from liouscope.fitting import (
     prony_seed,
 )
 from liouscope.fitting.bootstrap import _jackknife
-from liouscope.fitting.models import AMPLITUDE_PARAMS, RATE_PARAMS, fit_units, solver_scale
-from liouscope.fitting.units import unit_exponents
+from liouscope.fitting.models import (
+    AMPLITUDE_PARAMS,
+    RATE_PARAMS,
+    fit_units,
+    probe_limits,
+    solver_scale,
+)
+from liouscope.fitting.units import exp_parts, unit_exponents
 
 # Largest deviation measured over the decimal factors below: 7.6e-8 (M3b on the
 # Jordan-block curve; Windows, numpy 2.4.6 / scipy 1.17.1), which is the solver's
@@ -469,6 +476,160 @@ def test_a_residual_rate_float64_cannot_hold_is_not_a_success() -> None:
         out = fit_gls_ar1(M0, t, y, np.array([1.0, 5.0e307]))
     assert np.all(np.isfinite(out.params))
     assert not out.success
+
+
+# --------------------------------------------------------------------------
+# A result can be evaluated by the caller
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scale", [1.0e150, -1.0e150, 1.0e300, 1.0e-300])
+@pytest.mark.parametrize("name", list(_MODELS))
+def test_a_successful_fit_is_reproduced_by_the_public_model(name: str, scale: float) -> None:
+    """PR #218 review, gls.py:524. ``y - M0(t, fit.params)`` gave a relative
+    residual of 1 above 1e100: the optimiser's cap acted on the evaluation."""
+    curves = {"M0": "single", "M1": "offset", "M2": "two_rate", "M3b": "osc"}
+    if name == "M3a":
+        t = np.linspace(0.0, 5.0, 80)
+        y = (1.0 + 0.4 * t) * np.exp(-t) + _noise(3)
+    else:
+        t, y, _ = _CURVES[curves[name]]
+    p0 = _SEEDS["prony" if name == "M3b" else name](t, scale * y)
+    fit = fit_gls_ar1(_MODELS[name], t, scale * y, p0)
+    assert fit.success
+    predicted = _MODELS[name](t, fit.params)
+    assert np.max(np.abs(y - predicted / scale - fit.residuals / scale)) < 1.0e-12
+    assert np.linalg.norm(fit.residuals / scale) < 0.02 * np.linalg.norm(y)
+
+
+def test_a_curve_the_public_model_cannot_form_is_not_a_success() -> None:
+    """Every parameter is finite, but ``A + B t`` leaves float64 at the end of
+    the window, before the exponential brings the product back."""
+    t = np.linspace(0.0, 5.0, 80)
+    y = (1.0 + t) * np.exp(-t) + _noise(3)
+    p0 = np.array([1.0, 1.0, 1.0])
+    assert fit_gls_ar1(M3a, t, y, p0).success
+    with pytest.warns(RuntimeWarning, match="not representable as float64"):
+        out = fit_gls_ar1(M3a, t, 1.0e308 * y, p0 * [1.0e308, 1.0e308, 1.0])
+    assert np.all(np.isfinite(out.params))
+    assert not out.success
+
+
+def test_the_magnitude_cap_belongs_to_the_optimiser() -> None:
+    t = np.array([0.0, 1.0])
+    p = np.array([1.0e150, 0.5])
+    assert M0(t, p) == pytest.approx([1.0e150, 1.0e150 * math.exp(-0.5)], rel=1.0e-15)
+    with probe_limits():
+        assert np.array_equal(M0(t, p), [1.0e100, 1.0e100])
+    assert M0(t, p)[0] == 1.0e150
+
+
+# --------------------------------------------------------------------------
+# Late windows: amplitudes at ``t = 0`` far above the curve
+# --------------------------------------------------------------------------
+
+_U = np.linspace(0.0, 5.0, 64)
+_LATE = {
+    "M0": lambda u: np.exp(-u),
+    "M1": lambda u: np.exp(-u) + 0.2,
+    "M3b": lambda u: np.exp(-u) * np.cos(2.0 * u + 0.3),
+}
+
+
+def _late(name: str, start: float, scale: float) -> tuple[np.ndarray, np.ndarray]:
+    noise = np.random.default_rng(3).standard_normal(_U.size)
+    # On the grid as rounded: the curve belongs to ``t - start``, not to ``_U``.
+    t = start + _U
+    return t, scale * (_LATE[name](t - start) + 1.0e-3 * noise)
+
+
+@pytest.mark.parametrize(
+    "start,scale",
+    [(400.0, 1.0e-170), (715.0, 1.0e-300), (715.0, 1.0e-10), (740.0, 1.0e-300)],
+)
+@pytest.mark.parametrize("name", list(_LATE))
+def test_late_window_fit_equals_the_fit_at_the_origin(
+    name: str, start: float, scale: float
+) -> None:
+    """PR #218 review, gls.py:274. ``A`` is the value at ``t = 0``, ``exp(715)``
+    times the curve. Oracle: the same samples on the window moved to 0, where
+    the amplitude is of order one."""
+    t, y = _late(name, start, scale)
+    seed = _SEEDS["prony" if name == "M3b" else name]
+    near = fit_gls_ar1(_MODELS[name], t - start, y, seed(t - start, y))
+    p0 = seed(t, y)
+    assert np.all(np.isfinite(p0))
+    late = fit_gls_ar1(_MODELS[name], t, y, p0)
+    assert near.success and late.success
+    assert late.params[1] == pytest.approx(near.params[1], rel=1.0e-5)
+    assert np.linalg.norm(late.residuals / scale) == pytest.approx(
+        np.linalg.norm(near.residuals / scale), rel=1.0e-6
+    )
+    again = (y - _MODELS[name](t, late.params)) / scale
+    assert np.max(np.abs(again - late.residuals / scale)) < 1.0e-9
+
+
+@pytest.mark.parametrize("kt,ky", [(0, 300), (0, 900), (40, 0), (-333, 450)])
+def test_late_window_fit_is_the_same_floats_in_binary_units(kt: int, ky: int) -> None:
+    t, y = _late("M0", 715.0, 1.0e-300)
+    p0 = initial_guess_m0(t, y)
+    a = fit_gls_ar1(M0, t, y, p0)
+    c0 = initial_guess_m0(np.ldexp(t, kt), np.ldexp(y, ky))
+    assert np.array_equal(c0, _in_units(M0, p0, kt, ky))
+    b = fit_gls_ar1(M0, np.ldexp(t, kt), np.ldexp(y, ky), c0)
+    assert a.success and b.success and not np.any(a.params == p0)
+    assert np.array_equal(b.params, _in_units(M0, a.params, kt, ky))
+    assert np.array_equal(b.residuals, np.ldexp(a.residuals, ky))
+
+
+def test_late_window_bounds_are_in_the_callers_units() -> None:
+    t, y = _late("M0", 715.0, 1.0e-300)
+    free = fit_gls_ar1(M0, t, y, initial_guess_m0(t, y))
+    low = 1.01 * free.params[0]
+    held = fit_gls_ar1(
+        M0, t, y, np.array([1.1 * low, free.params[1]]),
+        bounds=(np.array([low, 0.0]), np.array([np.inf, 5.0])),
+    )
+    assert held.success and held.params[0] >= low
+    assert held.params[0] == pytest.approx(low, rel=1.0e-6)  # active
+
+
+def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
+    t, y = _late("M0", 715.0, 1.0e-300)
+    p0 = initial_guess_m0(t, y)
+    fit = fit_gls_ar1(M0, t, y, p0)
+    samples, theta = parametric_bootstrap(M0, t, y, p0, B=15, rng=np.random.default_rng(3))
+    assert np.all(np.isfinite(samples))
+    assert theta[1] == pytest.approx(fit.params[1], rel=1.0e-5)
+    assert 0.0 < samples[:, 1].std() < 0.01
+    result = holdout_validate(M0, t, y, p0)
+    assert result.fit_success and result.accept
+    near = holdout_validate(M0, t - 715.0, y * 1.0e300, np.array([1.0, 1.0]))
+    assert result.ratio == pytest.approx(near.ratio, rel=1.0e-3)
+    assert rx._dominant_rate(t, y)[1] == rx._dominant_rate(t - 715.0, y)[1]
+
+
+def test_models_keep_their_digits_where_the_exponential_is_subnormal() -> None:
+    """Oracle: 50-digit decimal arithmetic. The plain product is 1 % off at
+    ``x = -740`` and zero at ``x = -800``."""
+    with decimal.localcontext() as ctx:
+        ctx.prec = 50
+        amplitude = 1.0e300
+        for x in (700.0, 709.0, 740.0, 800.0, 1300.0):
+            exact = decimal.Decimal(amplitude) * (-decimal.Decimal(x)).exp()
+            got = M0(np.array([x]), np.array([amplitude, 1.0]))[0]
+            assert abs(decimal.Decimal(float(got)) / exact - 1) < decimal.Decimal("1e-13")
+
+
+@pytest.mark.parametrize("x", [-1500.0, -701.0, -3.0, 0.0, 700.0, 715.0, 1900.0])
+def test_exp_parts(x: float) -> None:
+    m, k = exp_parts(x)
+    with decimal.localcontext() as ctx:
+        ctx.prec = 50
+        exact = decimal.Decimal(x).exp()
+        got = decimal.Decimal(m) * decimal.Decimal(2) ** k
+        assert abs(got / exact - 1) < decimal.Decimal("1e-12")
+    assert (k == 0) == (abs(x) <= 700.0)
 
 
 def test_a_foreign_callable_need_not_be_hashable() -> None:

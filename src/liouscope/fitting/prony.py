@@ -14,7 +14,7 @@ import warnings
 
 import numpy as np
 
-from .units import shift, unit_exponents
+from .units import exp_parts, shift, unit_exponents
 
 # Fallback seed rates are GRID-RELATIVE (sixteenth review round; the #108
 # class of defect, same pattern as ``ALPHA_SEED_FLOOR_FRAC`` /
@@ -77,13 +77,13 @@ def _uniform_prefix_length(t: np.ndarray) -> int:
     return int(np.argmin(same)) + 1
 
 
-def _default_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float]:
+def _default_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float, int]:
     """Conservative decaying-oscillator seed used as a safe fallback."""
     amp = float(np.max(np.abs(y))) if y.size else 1.0
     if not np.isfinite(amp) or amp <= 0.0:
         amp = 1.0
     rate = _fallback_rate(t)
-    return amp, rate, rate, 0.0
+    return amp, rate, rate, 0.0, 0
 
 
 def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float]:
@@ -104,19 +104,23 @@ def prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     e_t, e_y = unit_exponents(t, y)
-    A, beta, omega, phi = _prony_seed(shift(t, -e_t), shift(y, -e_y))
+    A, beta, omega, phi, e_A = _prony_seed(shift(t, -e_t), shift(y, -e_y))
     return (
-        float(shift(A, e_y)), float(shift(beta, -e_t)), float(shift(omega, -e_t)), float(phi)
+        float(shift(A, e_A + e_y)), float(shift(beta, -e_t)), float(shift(omega, -e_t)), float(phi)
     )
 
 
-def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float]:
-    """:func:`prony_seed` in the units it is given."""
+def _prony_seed(
+    t: np.ndarray, y: np.ndarray
+) -> tuple[float, float, float, float, int]:
+    """:func:`prony_seed` in the units it is given, ``(m, beta, omega, phi, k)``
+    with the amplitude ``m 2**k``: on a window that starts hundreds of decay
+    times after ``t = 0`` only the caller's units hold it."""
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     if t.size < 6:
         rate = _fallback_rate(t)
-        return float(y[0] if y.size else 1.0), rate, rate, 0.0
+        return float(y[0] if y.size else 1.0), rate, rate, 0.0, 0
     dt = float(t[1] - t[0])
     # EIGHTEENTH REVIEW ROUND (external, PR #127). ``atol=0.0`` is the whole
     # point of this line. NumPy's default ``atol=1e-8`` is an ABSOLUTE time,
@@ -159,13 +163,13 @@ def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, floa
             return _prony_seed(t[:head], y[:head])
         amp = float(np.max(np.abs(y)))
         rate = _fallback_rate(t)
-        return amp, rate, rate, 0.0
+        return amp, rate, rate, 0.0, 0
 
     p = 2  # two complex exponentials (oscillatory pair)
     N = y.size
     if 2 * p + 2 >= N:
         rate = _fallback_rate(t)
-        return float(y[0]), rate, rate, 0.0
+        return float(y[0]), rate, rate, 0.0, 0
 
     # Build the Hankel system: y[p+1:N] = -sum_k a_k y[p+1-k:N-k]
     A = np.empty((N - p, p))
@@ -202,8 +206,10 @@ def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, floa
     omega = float(abs(s.imag))
     if not (np.isfinite(beta) and np.isfinite(omega)):
         return _default_seed(t, y)
-    # Amplitude / phase via least-squares on cos(omega t + phi) e^{-beta t}
-    envelope = np.exp(-beta * t).reshape(-1, 1)
+    # Amplitude / phase via least-squares on cos(omega t + phi) e^{-beta t}, the
+    # envelope counted from the window start: at ``beta t = 745`` it is zero.
+    t0 = float(t[0])
+    envelope = np.exp(-beta * (t - t0)).reshape(-1, 1)
     basis = envelope * np.column_stack([np.cos(omega * t), np.sin(omega * t)])
     rhs, *_ = np.linalg.lstsq(basis, y, rcond=None)
     A_est = float(np.hypot(rhs[0], rhs[1]))
@@ -213,4 +219,6 @@ def _prony_seed(t: np.ndarray, y: np.ndarray) -> tuple[float, float, float, floa
     if A_est < 1.0e-12:
         A_est = float(np.max(np.abs(y)))
     floor = _rate_floor(t)
-    return A_est, max(beta, floor), max(omega, floor), phi
+    beta = max(beta, floor)
+    growth, e_A = exp_parts(beta * t0)  # back to the amplitude at ``t = 0``
+    return A_est * growth, beta, max(omega, floor), phi, e_A

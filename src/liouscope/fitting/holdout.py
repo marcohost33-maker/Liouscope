@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .gls import fit_gls_ar1
-from .models import fit_units
+from .models import fit_units, probe_limits
 
 ModelFunc = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
@@ -148,13 +148,14 @@ def holdout_validate(
     # caller's units the squares under- or overflow and the model values meet the
     # absolute magnitude cap.
     params = fit.params
-    units = fit_units(model, params.size, t_tr, y_tr)
+    units = fit_units(model, params.size, t_tr, y_tr, params)
     if units is not None:
         t_tr, t_ho = units.t_in(t_tr), units.t_in(t_ho)
         y_tr, y_ho = units.y_in(y_tr), units.y_in(y_ho)
         params = units.params_in(params)
-    train_resid = y_tr - model(t_tr, params)
-    hold_resid = y_ho - model(t_ho, params)
+    with probe_limits():  # squared below, also for a fit that did not succeed
+        train_resid = y_tr - model(t_tr, params)
+        hold_resid = y_ho - model(t_ho, params)
     train_rmse = float(np.sqrt(np.mean(train_resid**2)))
     holdout_rmse = float(np.sqrt(np.mean(hold_resid**2)))
     ratio = holdout_rmse / train_rmse if train_rmse > 0.0 else float("inf")

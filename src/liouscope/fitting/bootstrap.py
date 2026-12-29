@@ -70,7 +70,7 @@ def parametric_bootstrap(
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     p0 = np.asarray(p0, dtype=float)
-    units = fit_units(model, p0.size, t, y) if t.shape == y.shape else None
+    units = fit_units(model, p0.size, t, y, p0) if t.shape == y.shape else None
     if units is not None:
         t, y, p0 = units.t_in(t), units.y_in(y), units.params_in(p0)
         if bounds is not None:

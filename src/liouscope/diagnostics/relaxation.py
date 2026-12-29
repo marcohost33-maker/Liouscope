@@ -40,10 +40,18 @@ from ..fitting.models import (
     initial_guess_m1,
     initial_guess_m2,
     initial_guess_m3a,
+    probe_limits,
 )
 from ..fitting.neff import estimate_neff_geyer
 from ..fitting.prony import prony_seed
-from ..fitting.units import shift, unit_exponents
+from ..fitting.units import (
+    FAR_EXPONENT,
+    MAX_PARAM_EXPONENT,
+    FitUnits,
+    far_exponent,
+    shift,
+    unit_exponents,
+)
 from ..numerics.kronecker import unvec, vec
 from ..numerics.linalg import support_check
 from ..numerics.norms import scaled_euclidean_norm
@@ -1199,36 +1207,50 @@ def _attainable_residual_norm(
     rate = _RATE_PARAMS.get(model)
     peak = _finite_abs_max(y)
     exponent = 0
-    shift = np.zeros(p0.shape, dtype=int)
+    unit_shift = np.zeros(p0.shape, dtype=int)
     if amplitude is not None and len(amplitude) == p0.size and peak > 0.0:
         exponent = int(np.frexp(peak)[1])
-        shift[np.asarray(amplitude, dtype=bool)] -= exponent
+        unit_shift[np.asarray(amplitude, dtype=bool)] -= exponent
     t_exponent = 0
     finite_t = t[np.isfinite(t)]
     span = float(np.max(finite_t) - np.min(finite_t)) if finite_t.size else 0.0
     if rate is not None and len(rate) == p0.size and np.isfinite(span) and span > 0.0:
         t_exponent = int(np.frexp(span)[1])
-        shift[np.asarray(rate, dtype=bool)] += t_exponent
+        unit_shift[np.asarray(rate, dtype=bool)] += t_exponent
+    # A late window (``fitting.units``): amplitudes far above the curve. Same
+    # remedy as in the fit -- a larger unit where float64 needs it, and the solver
+    # gets those parameters in units of their start value. Nothing changes for
+    # any other window.
+    far = np.zeros(p0.shape, dtype=bool)
+    if amplitude is not None and len(amplitude) == p0.size:
+        flagged = np.asarray(amplitude, dtype=bool)
+        extra = max(0, far_exponent(p0, -unit_shift, flagged) - MAX_PARAM_EXPONENT)
+        exponent += extra
+        unit_shift[flagged] -= extra
+        far = flagged & (p0 != 0.0) & (
+            np.frexp(p0)[1] + unit_shift + extra > FAR_EXPONENT
+        )
     with np.errstate(over="ignore", under="ignore"):
         # One ``ldexp`` per parameter: M3a's ``B`` (amplitude per time) gets
         # ``s - e`` in a single exact step, never two roundings.
-        unit_params = np.ldexp(p0, shift)
+        unit_params = np.ldexp(p0, unit_shift)
         y_unit = np.ldexp(y, -exponent)
         t_unit = np.ldexp(t, -t_exponent)
 
     def w_residual(p: np.ndarray) -> np.ndarray:
-        with np.errstate(all="ignore"):
+        with np.errstate(all="ignore"), probe_limits():
             return np.asarray(whiten(y_unit - model(t_unit, p)), dtype=float)
 
     current = scaled_euclidean_norm(w_residual(unit_params))
     if not (np.all(np.isfinite(unit_params)) and np.isfinite(current)):
         return 0.0
     tol = float(np.finfo(float).eps)
+    size = np.where(far, np.abs(unit_params), 1.0)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             res = least_squares(
-                w_residual, unit_params, x_scale="jac",
+                lambda z: w_residual(z * size), unit_params / size, x_scale="jac",
                 ftol=tol, xtol=tol, gtol=tol, max_nfev=_POLISH_MAX_NFEV,
             )
     except (ValueError, RuntimeError, FloatingPointError, np.linalg.LinAlgError):
@@ -1347,30 +1369,30 @@ def _rank_candidates(
     # the magnitude cap of ``fitting.models`` and residuals below 1e-308 lose
     # their digits, which moved the ranking with the unit. The bands are ratios,
     # so nothing has to be converted back.
-    t = np.asarray(t, dtype=float)
-    y = np.asarray(y, dtype=float)
-    n_obs = int(y.size)
-    t_exponent, y_exponent = unit_exponents(t, y)
-    params_ref: dict[str, np.ndarray] = {}
-    for name, fr in finite.items():
-        params = np.asarray(fr.params, dtype=float)
-        units = fit_units(_MODEL_FUNCTIONS[name], params.size, t, y)
-        params_ref[name] = params if units is None else units.params_in(params)
-    t = shift(t, -t_exponent)
-    y = shift(y, -y_exponent)
-    error_norm = float(shift(data_error, -y_exponent)) * float(np.sqrt(n_obs))
+    t_caller = np.asarray(t, dtype=float)
+    y_caller = np.asarray(y, dtype=float)
+    n_obs = int(y_caller.size)
 
     def band(name: str, polish: bool) -> tuple[float, float]:
         fr = finite[name]
+        params = np.asarray(fr.params, dtype=float)
+        units = fit_units(
+            _MODEL_FUNCTIONS[name], params.size, t_caller, y_caller, params
+        )
+        if units is None:
+            units = FitUnits(
+                *unit_exponents(t_caller, y_caller), np.zeros(params.size, dtype=int)
+            )
+        t, y, params = units.t_in(t_caller), units.y_in(y_caller), units.params_in(params)
+        error_norm = float(units.y_in(data_error)) * float(np.sqrt(n_obs))
         # The likelihood is that of the WHITENED residuals, so the bound is
         # taken there too: ``||W r||`` against ``||W||_2 ||delta||``. Measured
         # on the phantom ladder (seed 9 of the 1-ulp probe): the raw residual
         # norms of M0 and M3a differ by 10 %, their AICc by 103 -- the AR(1)
         # whitening removes the smooth common part, so a raw-norm band was
         # 4x too narrow and the flip survived.
-        theta = float(shift(fr.residual_theta_car1, t_exponent))
+        theta = float(shift(fr.residual_theta_car1, units.time))
         rho = float(fr.residual_ar1_rho)
-        params = params_ref[name]
         if np.isfinite(theta):
             def whiten(v: np.ndarray) -> np.ndarray:
                 return whiten_car1(v, t, theta)
@@ -1452,14 +1474,17 @@ def _curve_data_error(
     states: ``gamma_{d^2}`` times the magnitude of the quantities the samples
     were formed from (``formation_scale``), raised to any measured defect of
     the same arithmetic (trajectory trace / Hermiticity defect) and to the
-    representation level ``u max|y|`` of the values themselves. A non-finite
+    representation level of the values themselves: ``u max|y|``, and never below
+    one step of the subnormal grid (``u max|y|`` rounds to zero there, although
+    a curve of 1e-322 has less than two digits left). A non-finite
     defect or scale means the level is unknown and returns ``inf``, which
     makes every candidate "not excludable" -- fail toward M0 / INDETERMINATE,
     never toward a confident winner."""
     u = 0.5 * float(np.finfo(float).eps)
+    peak = _finite_abs_max(values)
     candidates = [
         _gamma_rounding(d * d) * float(formation_scale),
-        u * _finite_abs_max(values),
+        max(u * peak, float(np.finfo(float).smallest_subnormal)) if peak > 0.0 else 0.0,
     ]
     candidates.extend(float(v) for v in measured_defects)
     if not all(np.isfinite(c) for c in candidates):

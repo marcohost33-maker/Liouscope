@@ -29,7 +29,7 @@ from .car1 import (
     whiten_car1,
     whiten_car1_log_jacobian,
 )
-from .models import fit_units, saturation_watch, solver_scale
+from .models import fit_units, probe_limits, saturation_watch, solver_scale
 from .neff import _AR1_SMALL_N, ar1_correlation_corrected
 from .units import shift
 
@@ -170,8 +170,10 @@ def fit_gls_ar1(
     in reference units (:mod:`liouscope.fitting.units`): neither the time unit
     nor the amplitude unit of the caller reaches the optimiser, its tolerances
     or the magnitude cap ``models._MODEL_CLIP``. Only the results carry the
-    caller's units. If float64 cannot hold a fitted parameter there, the fit is
-    reported with ``success=False``. For any OTHER callable the dimension of the
+    caller's units. ``success=True`` implies that ``model(t, params)`` with the
+    caller's ``t`` and the returned ``params`` is the fitted curve; if float64
+    cannot express it there, the fit is reported with ``success=False``. For
+    any OTHER callable the dimension of the
     parameters is unknown; it is fitted in the caller's time unit, with the
     residual rescaling and raw fallback of #124 / #134.
     """
@@ -269,7 +271,7 @@ def fit_gls_ar1(
     # From here to the results everything is in reference units (#204, #206).
     # The change is a power of two, hence exact: a caller in other units (by a
     # power of two) hands the optimiser the same floats.
-    units = fit_units(model, p.size, t, y)
+    units = fit_units(model, p.size, t, y, p)
     if units is not None:
         t, y, p = units.t_in(t), units.y_in(y), units.params_in(p)
         if bounds is not None:
@@ -391,13 +393,14 @@ def fit_gls_ar1(
     # x 1e9 -- reported as ``success=True``; in ``z`` by <= 1.3e-9 for time
     # units 1e-9..1e9 and amplitudes 1e-150..1e40. A callable outside the
     # library keeps ``x`` and ``x_scale="jac"`` exactly as before.
-    variables = solver_scale(model, t, y_scale)
+    variables = solver_scale(model, t, y_scale, p)
 
     def _least_squares(
         fun: Callable[[np.ndarray], np.ndarray], x0: np.ndarray, **kw: Any
     ) -> OptimizeResult:
         if variables is None:
-            return least_squares(fun, x0, x_scale="jac", **kw)
+            with probe_limits():
+                return least_squares(fun, x0, x_scale="jac", **kw)
         scale, x_scale = variables
 
         def fun_z(z: np.ndarray) -> np.ndarray:
@@ -406,7 +409,10 @@ def fit_gls_ar1(
         if "bounds" in kw:
             lo, hi = kw["bounds"]
             kw = {**kw, "bounds": (np.asarray(lo, float) / scale, np.asarray(hi, float) / scale)}
-        res = least_squares(fun_z, np.asarray(x0, dtype=float) / scale, x_scale=x_scale, **kw)
+        with probe_limits():
+            res = least_squares(
+                fun_z, np.asarray(x0, dtype=float) / scale, x_scale=x_scale, **kw
+            )
         res.x = res.x * scale
         return res
 
@@ -493,7 +499,8 @@ def fit_gls_ar1(
         except (ValueError, RuntimeError):
             success = False
             break
-        y_hat = model(t, p)
+        with probe_limits():
+            y_hat = model(t, p)
         residuals_raw = y - y_hat
         # S2 audit 2026-06-04: use the small-sample bias-corrected lag-1
         # autocorrelation. The raw plug-in estimator is downward-biased at

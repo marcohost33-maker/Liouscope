@@ -18,6 +18,13 @@ Reference window: ``t`` spans ``[4, 8)`` and ``max|y|`` lies in ``[1, 2)``. A
 curve on ``linspace(0, 5, n)`` with ``max|y| = 1`` -- the canonical grid the
 seed constants of :mod:`~liouscope.fitting.models` are calibrated on -- keeps
 its values bit for bit.
+
+Late windows. The amplitudes of the models are values at ``t = 0``. On a window
+that starts ``x`` decay times later they are ``exp(x)`` times the curve, which
+leaves float64 at ``x = 710`` although the caller's own numbers, say a curve of
+1e-300 with ``A = 3e10``, are ordinary. The reference amplitude is therefore
+chosen from the curve AND the start parameters (:func:`far_exponent`). The
+choice is made in relative terms, so it is the same in every unit.
 """
 
 from __future__ import annotations
@@ -30,6 +37,17 @@ import numpy as np
 # Largest departure, relative to the curve, that rounding a parameter to the
 # caller's float64 grid may cause: sqrt(eps), the accuracy of a converged fit.
 _EXPORT_RTOL: float = float(np.sqrt(np.finfo(float).eps))
+
+# An amplitude parameter above ``2**FAR_EXPONENT`` (~1e100) times the curve is
+# "far". SciPy squares its variables, which overflows from 2**512 on (its ``xtol``
+# test then holds after the first step), so far parameters are handed to it in
+# units of their start value (``models.solver_scale``).
+FAR_EXPONENT: int = 332
+# Largest exponent an amplitude parameter gets in reference units. The curve is
+# scaled down beyond that. It leaves the optimiser ``2**324 ~ exp(224)`` above
+# the start, and puts the curve of the latest window whose decay ``np.exp`` can
+# still express (745 decay times) at ``2**-375``: squares stay normal.
+MAX_PARAM_EXPONENT: int = 700
 
 
 def unit_exponents(t: np.ndarray, y: np.ndarray) -> tuple[int, int]:
@@ -66,11 +84,37 @@ def shift(values: np.ndarray | float, exponent: np.ndarray | int) -> np.ndarray:
         return np.asarray(np.ldexp(np.asarray(values, dtype=float), exponent), dtype=float)
 
 
+def far_exponent(
+    params: np.ndarray, exponents: np.ndarray, amplitude: np.ndarray
+) -> int:
+    """``e`` with ``|p| / 2**exponents < 2**e`` for every ``amplitude`` entry.
+
+    From the binary exponents alone, so it is defined where the quotient is
+    not. ``0`` when no such entry is finite and non-zero.
+    """
+    params = np.asarray(params, dtype=float)
+    used = np.asarray(amplitude, dtype=bool) & np.isfinite(params) & (params != 0.0)
+    if not bool(np.any(used)):
+        return 0
+    return int(np.max(np.frexp(params)[1][used] - np.asarray(exponents)[used]))
+
+
+def exp_parts(x: float) -> tuple[float, int]:
+    """``(m, k)`` with ``exp(x) = m 2**k``, also where ``exp(x)`` leaves float64.
+    ``k = 0`` wherever it does not come near the limits."""
+    if not abs(x) > 700.0:  # NaN included
+        return float(np.exp(x)), 0
+    x = float(np.clip(x, -1.0e6, 1.0e6))  # far beyond any pair of floats
+    k = int(np.round(x / np.log(2.0)))
+    return float(np.exp(x - k * np.log(2.0))), k
+
+
 @dataclass(frozen=True, slots=True)
 class FitUnits:
     """The exact change of units of one fit.
 
-    ``time`` / ``amplitude`` are the exponents of :func:`unit_exponents`;
+    ``time`` / ``amplitude`` are the exponents of :func:`unit_exponents`, the
+    second one raised on a late window (:func:`liouscope.fitting.models.fit_units`);
     ``params`` is the exponent of each model parameter: ``amplitude`` for an
     amplitude, ``-time`` for a rate, both for an amplitude per time, ``0`` for
     a phase.
@@ -112,8 +156,9 @@ class FitUnits:
         t: np.ndarray,
         params: np.ndarray,
     ) -> bool:
-        """Whether the parameters :meth:`params_out` returns still give the
-        curve of ``params`` on ``t`` (both in reference units).
+        """Whether ``model`` at the CALLER's times with the parameters
+        :meth:`params_out` returns gives the curve of ``params`` on ``t`` (both
+        in reference units). This is what a caller computes from a result.
 
         Underflow that stays at the resolution of the caller's own data does not
         withhold a fit (issue #135: an absolute scale must not decide which
@@ -121,15 +166,16 @@ class FitUnits:
         a long window it underflows while its contribution ``B t`` is resolved,
         and rates do so on the longest windows float64 can hold.
         """
-        params = np.asarray(params, dtype=float)
-        back = shift(shift(params, self.params), -self.params)
-        if np.array_equal(back, params):
+        if self.time == 0 and not np.any(self.params):
             return True
+        params = np.asarray(params, dtype=float)
+        exported = shift(params, self.params)
+        t_out = shift(t, self.time)
         # One step of the subnormal grid the caller's ``y`` sits on.
         step = float(shift(1.0, -1074 - self.amplitude))
-        for exact, exported in zip(np.atleast_2d(params), np.atleast_2d(back), strict=True):
+        for exact, sent in zip(np.atleast_2d(params), np.atleast_2d(exported), strict=True):
             curve = model(t, exact)
-            departure = float(np.max(np.abs(model(t, exported) - curve)))
+            departure = float(np.max(np.abs(self.y_in(model(t_out, sent)) - curve)))
             allowed = exact.size * step + _EXPORT_RTOL * float(np.max(np.abs(curve)))
             if not departure <= allowed:
                 return False
