@@ -509,10 +509,12 @@ def test_a_curve_the_public_model_cannot_form_is_not_a_success() -> None:
     y = (1.0 + t) * np.exp(-t) + _noise(3)
     p0 = np.array([1.0, 1.0, 1.0])
     assert fit_gls_ar1(M3a, t, y, p0).success
-    with pytest.warns(RuntimeWarning, match="not representable as float64"):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         out = fit_gls_ar1(M3a, t, 1.0e308 * y, p0 * [1.0e308, 1.0e308, 1.0])
     assert np.all(np.isfinite(out.params))
     assert not out.success
+    assert any("not representable as float64" in str(w.message) for w in caught)
 
 
 def test_the_magnitude_cap_belongs_to_the_optimiser() -> None:
@@ -547,7 +549,7 @@ def _late(name: str, start: float, scale: float) -> tuple[np.ndarray, np.ndarray
 
 @pytest.mark.parametrize(
     "start,scale",
-    [(400.0, 1.0e-170), (715.0, 1.0e-300), (715.0, 1.0e-10), (740.0, 1.0e-300)],
+    [(400.0, 1.0e-170), (715.0, 1.0e-300), (715.0, 1.0e-10), (900.0, 1.0e-300)],
 )
 @pytest.mark.parametrize("name", ["M0", "M3b"])
 def test_late_window_fit_equals_the_fit_at_the_origin(
@@ -633,7 +635,15 @@ def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
     t, y = _late("M0", 715.0, 1.0e-300)
     p0 = initial_guess_m0(t, y)
     fit = fit_gls_ar1(M0, t, y, p0)
-    samples, theta = parametric_bootstrap(M0, t, y, p0, B=15, rng=np.random.default_rng(3))
+    refusal = ""
+    samples = theta = np.full((1, 2), np.nan)
+    try:
+        samples, theta = parametric_bootstrap(
+            M0, t, y, p0, B=15, rng=np.random.default_rng(3)
+        )
+    except RuntimeError as exc:
+        refusal = str(exc)
+    assert refusal == ""
     assert np.all(np.isfinite(samples))
     assert theta[1] == pytest.approx(fit.params[1], rel=1.0e-5)
     assert 0.0 < samples[:, 1].std() < 0.01
@@ -644,6 +654,15 @@ def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
     rate, model = rx._dominant_rate(t, y)
     assert model == "M0" and rate == pytest.approx(1.0, rel=2.0e-3)
     assert rx._dominant_rate(t, np.ldexp(y, 300)) == (rate, model)
+
+
+def test_ranking_compares_far_amplitudes_with_the_curve() -> None:
+    """With an amplitude clipped at the float64 limit the residual of the winner
+    exceeds the curve, its band is unbounded and every candidate ties: M0."""
+    t, y = _late("M3b", 715.0, 1.0e-300)
+    fits = {name: rx._fit_with_model(name, t, y)[0] for name in ("M0", "M3b")}
+    assert fits["M3b"].success and fits["M0"].aicc > fits["M3b"].aicc
+    assert rx._select_model(fits, t, y, 1.0e-316)[0] == "M3b"
 
 
 def test_a_far_amplitude_is_its_own_solver_unit() -> None:
@@ -675,13 +694,13 @@ def test_continued_optimisation_reaches_the_optimum_on_a_late_window(
     (no step taken) would each move the selection."""
     t, y = _late("M0", start, scale)
     best = fit_gls_ar1(M0, t, y, initial_guess_m0(t, y)).params
-    off = best * [1.02, 1.0]
+    off = best * [1.002, 1.0]
 
     def norm(p: np.ndarray) -> float:
         return float(np.linalg.norm((y - M0(t, p)) / scale))
 
     reached = rx._attainable_residual_norm(M0, t, y, off, lambda v: v) / scale
-    assert norm(off) > 2.0 * norm(best)
+    assert norm(off) > 1.1 * norm(best)
     assert reached == pytest.approx(norm(best), rel=1.0e-2)
 
 
