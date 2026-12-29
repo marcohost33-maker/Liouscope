@@ -657,12 +657,14 @@ def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
 
 
 def test_ranking_compares_far_amplitudes_with_the_curve() -> None:
-    """With an amplitude clipped at the float64 limit the residual of the winner
-    exceeds the curve, its band is unbounded and every candidate ties: M0."""
+    """The rounding band is the data error relative to the RESIDUAL of a fit. With
+    an amplitude clipped at the float64 limit that residual is the whole curve,
+    and an error ten times the noise still looked resolved."""
     t, y = _late("M3b", 715.0, 1.0e-300)
     fits = {name: rx._fit_with_model(name, t, y)[0] for name in ("M0", "M3b")}
     assert fits["M3b"].success and fits["M0"].aicc > fits["M3b"].aicc
     assert rx._select_model(fits, t, y, 1.0e-316)[0] == "M3b"
+    assert rx._select_model(fits, t, y, 1.0e-302) == ("M0", ("M0", "M3b"))
 
 
 def test_a_far_amplitude_is_its_own_solver_unit() -> None:
