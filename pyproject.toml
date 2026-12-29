@@ -127,6 +127,10 @@ filterwarnings = [
     # is absent (the CI matrix installs .[dev,qutip] without the figures
     # extra). Graphics are irrelevant to the cross-checks.
     "ignore:matplotlib not found:UserWarning",
+    # SciPy 1.18.1 calls numpy.isfortran in scipy.linalg.norm (used by logm);
+    # NumPy 2.6 deprecates it. Limited to that SciPy module, so a call from
+    # LiouScope or its tests still fails. Drop it once SciPy has moved on.
+    'ignore:numpy\.isfortran is deprecated:DeprecationWarning:scipy\.linalg\._misc',
 ]
 
 [tool.coverage.run]
