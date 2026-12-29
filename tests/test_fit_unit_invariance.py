@@ -646,6 +646,60 @@ def test_late_window_reaches_bootstrap_holdout_and_selection() -> None:
     assert rx._dominant_rate(t, np.ldexp(y, 300)) == (rate, model)
 
 
+def test_a_far_amplitude_is_its_own_solver_unit() -> None:
+    """SciPy squares its variables: ``2**500`` does not survive its ``xtol`` test.
+    An offset that starts at zero has no size and keeps the unit of the curve."""
+    peak = 2.0**-400
+    for model, p in (
+        (M1, [2.0**500, 1.0, 0.0]), (M2, [2.0**500, 1.0, 0.0, 3.0]),
+        (M3a, [0.0, -(2.0**500), 1.0]), (M1, [2.0**-70, 1.0, peak]),
+    ):
+        params = np.array(p)
+        scaling = solver_scale(model, _U, peak, params)
+        assert scaling is not None
+        z = params / np.asarray(scaling[0])
+        assert np.all(np.isfinite(z)), model.__name__
+        plain = solver_scale(model, _U, peak)
+        assert plain is not None
+        amplitude = np.asarray(AMPLITUDE_PARAMS[model])
+        far = amplitude & (np.abs(params) > 2.0**300)
+        assert np.all(np.abs(z[far]) == 1.0), model.__name__
+        assert np.array_equal(np.asarray(scaling[0])[~far], np.asarray(plain[0])[~far])
+
+
+@pytest.mark.parametrize("start,scale", [(0.0, 1.0), (300.0, 1.0e-120), (715.0, 1.0e-300)])
+def test_continued_optimisation_reaches_the_optimum_on_a_late_window(
+    start: float, scale: float
+) -> None:
+    """The solver error of the AICc comparison. ``0`` (unknown) or the start value
+    (no step taken) would each move the selection."""
+    t, y = _late("M0", start, scale)
+    best = fit_gls_ar1(M0, t, y, initial_guess_m0(t, y)).params
+    off = best * [1.02, 1.0]
+
+    def norm(p: np.ndarray) -> float:
+        return float(np.linalg.norm((y - M0(t, p)) / scale))
+
+    reached = rx._attainable_residual_norm(M0, t, y, off, lambda v: v) / scale
+    assert norm(off) > 2.0 * norm(best)
+    assert reached == pytest.approx(norm(best), rel=1.0e-2)
+
+
+def test_data_error_of_a_subnormal_curve_is_one_step_of_its_grid() -> None:
+    """``u max|y|`` rounds to zero below 4.5e-308; then nothing was a tie."""
+    curve = np.exp(-_U)
+    tiny = float(np.finfo(float).smallest_subnormal)
+    u = 0.5 * float(np.finfo(float).eps)
+
+    def level(c: np.ndarray) -> float:
+        return rx._curve_data_error(c, d=1, formation_scale=0.0)
+
+    assert level(curve) == u
+    assert level(1.0e-300 * curve) == u * 1.0e-300
+    assert level(1.0e-310 * curve) == level(1.0e-322 * curve) == tiny
+    assert level(0.0 * curve) == 0.0
+
+
 def test_models_keep_their_digits_where_the_exponential_is_subnormal() -> None:
     """Oracle: 50-digit decimal arithmetic. The plain product is 1 % off at
     ``x = -740`` and zero at ``x = -800``."""
