@@ -1219,13 +1219,14 @@ def _attainable_residual_norm(
         unit_shift[np.asarray(rate, dtype=bool)] += t_exponent
     # A late window (``fitting.units``): amplitudes far above the curve. Same
     # remedy as in the fit -- a larger unit where float64 needs it, and the solver
-    # gets those parameters in units of their start value. Nothing changes for
-    # any other window.
+    # gets those parameters in units of their start value. The residuals go back
+    # to the unit of the curve: at 1e-100 the absolute ``gtol`` holds before the
+    # first step. Nothing changes for any other window.
+    extra = 0
     far = np.zeros(p0.shape, dtype=bool)
     if amplitude is not None and len(amplitude) == p0.size:
         flagged = np.asarray(amplitude, dtype=bool)
         extra = max(0, far_exponent(p0, -unit_shift, flagged) - MAX_PARAM_EXPONENT)
-        exponent += extra
         unit_shift[flagged] -= extra
         far = flagged & (p0 != 0.0) & (
             np.frexp(p0)[1] + unit_shift + extra > FAR_EXPONENT
@@ -1234,12 +1235,13 @@ def _attainable_residual_norm(
         # One ``ldexp`` per parameter: M3a's ``B`` (amplitude per time) gets
         # ``s - e`` in a single exact step, never two roundings.
         unit_params = np.ldexp(p0, unit_shift)
-        y_unit = np.ldexp(y, -exponent)
+        y_unit = np.ldexp(y, -exponent - extra)
         t_unit = np.ldexp(t, -t_exponent)
 
     def w_residual(p: np.ndarray) -> np.ndarray:
         with np.errstate(all="ignore"), probe_limits():
-            return np.asarray(whiten(y_unit - model(t_unit, p)), dtype=float)
+            residual = np.ldexp(y_unit - model(t_unit, p), extra)
+            return np.asarray(whiten(residual), dtype=float)
 
     current = scaled_euclidean_norm(w_residual(unit_params))
     if not (np.all(np.isfinite(unit_params)) and np.isfinite(current)):
