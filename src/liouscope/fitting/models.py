@@ -208,6 +208,15 @@ RATE_PARAMS: dict[ModelFunc, tuple[bool, ...]] = {
 }
 
 
+def _unit_flags(model: ModelFunc) -> tuple[tuple[bool, ...], tuple[bool, ...]] | None:
+    """``(AMPLITUDE_PARAMS, RATE_PARAMS)`` of ``model``, ``None`` for a foreign
+    callable. Compared by identity: a foreign callable need not be hashable."""
+    for known, amplitude in AMPLITUDE_PARAMS.items():
+        if known is model:
+            return amplitude, RATE_PARAMS[known]
+    return None
+
+
 def fit_units(
     model: ModelFunc, n_params: int, t: np.ndarray, y: np.ndarray
 ) -> FitUnits | None:
@@ -218,10 +227,10 @@ def fit_units(
     about the dimension of its parameters, so it is fitted in the caller's
     units, as before.
     """
-    amplitude = AMPLITUDE_PARAMS.get(model)
-    rate = RATE_PARAMS.get(model)
-    if amplitude is None or rate is None or len(amplitude) != n_params:
+    flags = _unit_flags(model)
+    if flags is None or len(flags[0]) != n_params:
         return None
+    amplitude, rate = flags
     e_t, e_y = unit_exponents(t, y)
     return FitUnits(
         time=e_t,
@@ -370,15 +379,16 @@ def solver_scale(
     if model is M2:
         char = characteristic_x_scale(model, t, y_scale)
         return None if char is None else (char, 1.0)
-    amplitude = AMPLITUDE_PARAMS.get(model)
-    if amplitude is None:
+    flags = _unit_flags(model)
+    if flags is None:
         return None
+    amplitude, inverse_time = flags
     span = _time_span(t)
     amp = float(y_scale) if np.isfinite(y_scale) and y_scale > 0.0 else 1.0
     rate = _REFERENCE_SPAN / span if span > 0.0 else 1.0
     if not (np.isfinite(rate) and rate > 0.0):
         rate = 1.0
-    scale = np.where(amplitude, amp, 1.0) * np.where(RATE_PARAMS[model], rate, 1.0)
+    scale = np.where(amplitude, amp, 1.0) * np.where(inverse_time, rate, 1.0)
     return scale, "jac"
 
 

@@ -215,7 +215,12 @@ def parametric_bootstrap(
         return samples, theta_hat
     samples_out, held = units.params_out(samples)
     theta_out, theta_held = units.params_out(theta_hat)
-    if not (held and theta_held):
+    if not (
+        held
+        and theta_held
+        and units.describes(model, t, theta_hat)
+        and units.describes(model, t, samples)
+    ):
         raise RuntimeError(
             "parametric_bootstrap: a resampled parameter is not representable as "
             "float64 in the caller's units; no confidence interval is reported "

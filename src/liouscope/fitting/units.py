@@ -22,9 +22,14 @@ its values bit for bit.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
+
+# Largest departure, relative to the curve, that rounding a parameter to the
+# caller's float64 grid may cause: sqrt(eps), the accuracy of a converged fit.
+_EXPORT_RTOL: float = float(np.sqrt(np.finfo(float).eps))
 
 
 def unit_exponents(t: np.ndarray, y: np.ndarray) -> tuple[int, int]:
@@ -95,10 +100,37 @@ class FitUnits:
 
     def params_out(self, params: np.ndarray) -> tuple[np.ndarray, bool]:
         """Parameters in the caller's units, and whether float64 can hold them
-        there. ``False`` when a finite entry overflows. Underflow is ordinary
-        rounding to the subnormal grid the caller's own data sit on, and does
-        not withhold a fit (issue #135: an absolute scale must not decide which
-        model is a candidate)."""
+        there. ``False`` when a finite entry overflows. Underflow is judged by
+        :meth:`describes`."""
         params = np.asarray(params, dtype=float)
         out = shift(params, self.params)
         return out, bool(np.all(np.isfinite(out) | ~np.isfinite(params)))
+
+    def describes(
+        self,
+        model: Callable[[np.ndarray, np.ndarray], np.ndarray],
+        t: np.ndarray,
+        params: np.ndarray,
+    ) -> bool:
+        """Whether the parameters :meth:`params_out` returns still give the
+        curve of ``params`` on ``t`` (both in reference units).
+
+        Underflow that stays at the resolution of the caller's own data does not
+        withhold a fit (issue #135: an absolute scale must not decide which
+        model is a candidate). M3a's ``B`` is an amplitude PER TIME, though: on
+        a long window it underflows while its contribution ``B t`` is resolved,
+        and rates do so on the longest windows float64 can hold.
+        """
+        params = np.asarray(params, dtype=float)
+        back = shift(shift(params, self.params), -self.params)
+        if np.array_equal(back, params):
+            return True
+        # One step of the subnormal grid the caller's ``y`` sits on.
+        step = float(shift(1.0, -1074 - self.amplitude))
+        for exact, exported in zip(np.atleast_2d(params), np.atleast_2d(back), strict=True):
+            curve = model(t, exact)
+            departure = float(np.max(np.abs(model(t, exported) - curve)))
+            allowed = exact.size * step + _EXPORT_RTOL * float(np.max(np.abs(curve)))
+            if not departure <= allowed:
+                return False
+        return True

@@ -452,6 +452,15 @@ abstract: >-
 # NOT be described as a calibrated or validated F5 rule: the holdout split is
 # not evaluated, the labels await a physics review, and at c = 10 today's rule
 # fires on 20 of 84 negative systems. MANIFEST_SCHEMA is unchanged.
+# Also pending for the next cut, all grids (issues #204, #206): the decay fits,
+# their seeds, the bootstrap, the holdout and the AICc rounding bands work in
+# reference units, so the caller's time and amplitude unit no longer decide the
+# selected model, its rate or the residual-whiteness verdict. This CHANGES
+# NUMERICAL RESULTS and is a METHODOLOGY correction: curves with max|y| = 1 on a
+# window of length 5 keep their values bit for bit, elsewhere the optimiser stops
+# at a slightly different point and a selection the unit had decided can change.
+# A fit whose parameters or residual rate float64 cannot express in the caller's
+# units is reported as unsuccessful. MANIFEST_SCHEMA is unchanged.
 keywords:
   - open quantum systems
   - Lindblad

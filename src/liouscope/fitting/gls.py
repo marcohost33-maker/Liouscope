@@ -520,6 +520,8 @@ def fit_gls_ar1(
     # Residuals, likelihood and correlation are formed in reference units, where
     # their squares cannot leave float64; what is RETURNED is converted here.
     params_out, representable = (p, True) if units is None else units.params_out(p)
+    if units is not None and representable:
+        representable = units.describes(model, t, p)
     if not representable:
         warnings.warn(
             "fit_gls_ar1: a fitted parameter is not representable as float64 in "
@@ -561,6 +563,21 @@ def fit_gls_ar1(
         # (each model fits its own rho) toward under-fitting high-rho models.
         jac = 0.5 * float(np.log(max(1.0 - rho * rho, 1.0e-12)))
     theta_out = theta if units is None else float(shift(theta, -units.time))
+    if (
+        units is not None
+        and np.isfinite(theta)
+        and not abs(float(shift(theta_out, units.time)) - theta) <= 1.0e-8 * theta
+    ):
+        # Consumers read the residual family off ``isfinite(theta_car1)``: an
+        # overflowed rate would turn a CAR(1) fit into an AR(1) one.
+        warnings.warn(
+            "fit_gls_ar1: the CAR(1) rate of the residuals is not representable "
+            f"as float64 in the caller's time unit (reference units: {theta}); "
+            "the fit is reported as unsuccessful (issues #204, #206).",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        success = False
     # ``estimate_car1_theta`` maximises the stationary likelihood reported
     # below, first residual included (PR #127 review, route taken from PR #157),
     # so the rate AICc counts was fitted to the likelihood AICc consumes.

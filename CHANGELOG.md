@@ -152,7 +152,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `prony_seed`, `parametric_bootstrap`, `holdout_validate` and the AICc
     rounding bands work in reference units (`fitting/units.py`): an exact power
     of two in time and amplitude, plus dimensionless solver variables. Results
-    are returned in the caller's units. Same 140 cases: 140 kept, every rate
+    are returned in the caller's units; a fit whose parameters or CAR(1) residual
+    rate float64 cannot express there (overflow, or an underflow that changes the
+    curve) is reported as unsuccessful. Same 140 cases: 140 kept, every rate
     within 1e-6.
   - **Existing numbers.** Curves with `max|y| = 1` on a window of length 5 keep
     their values bit for bit. Elsewhere the solver stops at a slightly different

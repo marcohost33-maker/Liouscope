@@ -17,6 +17,7 @@ Every case enters at a public function: ``fit_gls_ar1``, the seeds,
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 import warnings
@@ -414,6 +415,78 @@ def test_a_parameter_float64_cannot_hold_is_not_a_success() -> None:
     with pytest.warns(RuntimeWarning, match="not representable as float64 in the caller's units"):
         out = fit_gls_ar1(M0, t, y, np.array([1.7e308, 1.0]))
     assert not out.success
+
+
+def _two_term_curve(noise: float) -> tuple[np.ndarray, np.ndarray]:
+    u = np.linspace(0.0, 5.0, 64)
+    rng = np.random.default_rng(3)
+    return u, (1.0 + 0.4 * u) * np.exp(-u) + noise * rng.standard_normal(u.size)
+
+
+def test_a_slope_lost_to_underflow_is_not_a_success() -> None:
+    u, y = _two_term_curve(1.0e-3)
+    p0 = np.array([1.0, 0.4, 1.0])
+    assert fit_gls_ar1(M3a, u, y, p0).success
+    t, small = u * 1.0e200, y * 1.0e-200
+    with pytest.warns(RuntimeWarning, match="not representable as float64"):
+        out = fit_gls_ar1(M3a, t, small, np.array([1.0e-200, 0.0, 1.0e-200]))
+    assert not out.success
+    assert out.params[1] == 0.0
+
+
+def test_underflow_at_the_resolution_of_the_data_keeps_the_fit() -> None:
+    # The curve itself sits on the subnormal grid (issue #135).
+    u, y = _two_term_curve(1.0e-3)
+    units = fit_units(M3a, 3, u, y * 1.0e-318)
+    assert units is not None
+    p = np.array([1.1, 0.4321, 0.987654321])
+    exported, held = units.params_out(p)
+    assert held
+    assert not np.array_equal(units.params_in(exported), p)
+    assert units.describes(M3a, units.t_in(u), p)
+
+
+def test_bootstrap_refuses_a_slope_lost_to_underflow() -> None:
+    u, y = _two_term_curve(1.0e-3)
+    with pytest.raises(RuntimeError, match="not representable"):
+        parametric_bootstrap(
+            M3a, u * 1.0e200, y * 1.0e-200, np.array([1.0e-200, 0.0, 1.0e-200]), B=5
+        )
+
+
+def test_a_residual_rate_float64_cannot_hold_is_not_a_success() -> None:
+    rng = np.random.default_rng(5)
+    noise = np.zeros(_TWO_SCALE.size)
+    for i in range(1, noise.size):
+        keep = math.exp(-2.0 * (_TWO_SCALE[i] - _TWO_SCALE[i - 1]))
+        noise[i] = keep * noise[i - 1] + math.sqrt(1.0 - keep**2) * rng.standard_normal()
+    y = np.exp(-0.05 * _TWO_SCALE) + 0.02 * noise
+    plain = fit_gls_ar1(M0, _TWO_SCALE, y, np.array([1.0, 0.05]))
+    assert plain.success
+    assert np.isfinite(plain.theta_car1)
+    t = _TWO_SCALE * 1.0e-309
+    with pytest.warns(RuntimeWarning, match=r"CAR\(1\) rate"):
+        out = fit_gls_ar1(M0, t, y, np.array([1.0, 5.0e307]))
+    assert np.all(np.isfinite(out.params))
+    assert not out.success
+
+
+def test_a_foreign_callable_need_not_be_hashable() -> None:
+    @dataclasses.dataclass
+    class Decay:
+        offset: float = 0.0
+
+        def __call__(self, t: np.ndarray, p: np.ndarray) -> np.ndarray:
+            return self.offset + p[0] * np.exp(-p[1] * t)
+
+    model = Decay()
+    with pytest.raises(TypeError):
+        hash(model)
+    y = np.exp(-0.7 * _T) + 1.0e-3 * _noise(1)
+    out = fit_gls_ar1(model, _T, y, np.array([0.8, 0.5]))
+    assert out.success
+    assert out.params[1] == pytest.approx(0.7, rel=0.02)
+    assert solver_scale(model, _T, 1.0) is None
 
 
 def test_a_foreign_callable_stays_in_the_callers_units() -> None:
