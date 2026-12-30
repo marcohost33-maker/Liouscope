@@ -58,6 +58,24 @@ def test_p_value_matches_scipy_chi2():
     assert res.p_value == pytest.approx(float(stats.chi2.sf(res.q_stat, res.dof)), abs=1e-12)
 
 
+@pytest.mark.parametrize("k", [-900, -565, -40, 40, 500, 900])
+def test_whiteness_does_not_depend_on_the_unit_of_the_residuals(k: int) -> None:
+    """#204: the correlated series was reported as white at 1e-13 and at 1e160."""
+    rng = np.random.default_rng(7)
+    white = rng.standard_normal(200)
+    correlated = np.cumsum(white)
+    for series, verdict in ((white, True), (correlated, False)):
+        base = ljung_box_q(series, m=10)
+        assert base.is_white is verdict
+        assert ljung_box_q(np.ldexp(series, k), m=10) == base
+
+
+@pytest.mark.parametrize("value", [0.0, 3.14, 1.0e-200, 1.0e200])
+def test_constant_residual_stays_white_in_every_unit(value: float) -> None:
+    res = ljung_box_q(np.full(100, value), m=10)
+    assert res.q_stat == 0.0 and res.is_white
+
+
 def test_whiteness_gate_alpha_threshold():
     rng = np.random.default_rng(2)
     resid = rng.standard_normal(400)

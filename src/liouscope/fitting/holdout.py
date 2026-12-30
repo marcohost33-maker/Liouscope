@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .gls import fit_gls_ar1
+from .models import fit_units, probe_limits
 
 ModelFunc = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
@@ -143,8 +144,18 @@ def holdout_validate(
     """
     t_tr, y_tr, t_ho, y_ho = train_holdout_split(t, y, holdout_frac=holdout_frac)
     fit = fit_gls_ar1(model, t_tr, y_tr, np.asarray(p0, dtype=float))
-    train_resid = y_tr - model(t_tr, fit.params)
-    hold_resid = y_ho - model(t_ho, fit.params)
+    # Scored in the reference units of the TRAINING segment (#204): in the
+    # caller's units the squares under- or overflow and the model values meet the
+    # absolute magnitude cap.
+    params = fit.params
+    units = fit_units(model, params.size, t_tr, y_tr, params)
+    if units is not None:
+        t_tr, t_ho = units.t_in(t_tr), units.t_in(t_ho)
+        y_tr, y_ho = units.y_in(y_tr), units.y_in(y_ho)
+        params = units.params_in(params)
+    with probe_limits():  # squared below, also for a fit that did not succeed
+        train_resid = y_tr - model(t_tr, params)
+        hold_resid = y_ho - model(t_ho, params)
     train_rmse = float(np.sqrt(np.mean(train_resid**2)))
     holdout_rmse = float(np.sqrt(np.mean(hold_resid**2)))
     ratio = holdout_rmse / train_rmse if train_rmse > 0.0 else float("inf")
@@ -162,6 +173,9 @@ def holdout_validate(
     # the one door it never checked. An anti-overfit gate answers "does this
     # fit generalise?" -- a question with no meaning when there is no fit.
     accept = bool(fit.success) and holdout_rmse <= train_rmse * (1.0 + delta)
+    if units is not None:
+        train_rmse = float(units.y_out(train_rmse))
+        holdout_rmse = float(units.y_out(holdout_rmse))
     return HoldoutResult(
         train_rmse=train_rmse,
         holdout_rmse=holdout_rmse,

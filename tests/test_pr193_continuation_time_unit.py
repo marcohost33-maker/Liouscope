@@ -15,11 +15,9 @@ Oracle: the same problem in another time unit. Under ``t -> 2**k t`` (rates
 attainable norm must be the same float; under powers of ten the selection must
 be the same.
 
-Not covered here, on purpose: the MAIN fit (``fitting/gls.py``) still runs M0,
-M1, M3a and M3b with ``x_scale="jac"`` in the caller's time unit. Refitting
-the same curve at times x 1e12 moves M1 (logL 2591 -> 2238, measured), so
-``_dominant_rate`` end to end is not yet time-unit invariant for those models.
-These tests hold the fits fixed, as the review case does.
+These tests hold the fits fixed, as the review case does. The MAIN fit
+(``fitting/gls.py``), which still depended on the time unit here (M1, times
+x 1e12: logL 2591 -> 2238), is covered by ``test_fit_unit_invariance.py`` (#206).
 """
 
 from __future__ import annotations

@@ -23,6 +23,7 @@ from liouscope.fitting.models import (
     initial_guess_m2,
     initial_guess_m3a,
     initial_guess_m3b,
+    probe_limits,
 )
 
 
@@ -258,6 +259,9 @@ def test_extreme_amplitude_probes_saturate_instead_of_overflowing():
     is already inf on arrival, and `0 * inf` yields NaN. Both encode "this
     probe is absurdly far from the data", so the models saturate at the finite
     bound instead of raising the (error-promoted) overflow warning.
+
+    The bound 1e100 is the optimiser's (``probe_limits``). Outside it a caller
+    evaluates a result, and an amplitude of 1e200 is a value like any other.
     """
     t = np.array([0.0, 1000.0])
     probes = {
@@ -270,9 +274,15 @@ def test_extreme_amplitude_probes_saturate_instead_of_overflowing():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         for model, params in probes.items():
-            out = model(t, params)
+            with probe_limits():
+                out = model(t, params)
             assert np.all(np.isfinite(out)), f"{model.__name__} not finite"
             assert np.all(np.abs(out) <= 1.0e100), f"{model.__name__} unbounded"
+            public = model(t, params)
+            assert np.all(np.isfinite(public)), f"{model.__name__} not finite"
+            # Two terms of 1e200 in M1 and M2.
+            at_zero = 2.0e200 if model in (M1, M2) else 1.0e200
+            assert public[0] == pytest.approx(at_zero, rel=1.0e-15), model.__name__
 
 
 def test_initial_guess_m3a_slope_scales_with_the_time_grid():

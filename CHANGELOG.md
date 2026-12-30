@@ -139,6 +139,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mixing_time_upper_numerical` applied it.
 
 ### Fixed
+- **The fit no longer depends on the caller's time or amplitude unit (issues
+  #206, #204; `claim_status: pending`).**
+  - **The defect.** SciPy's `gtol`, `xtol` and finite-difference steps, the rank
+    cutoff of the log-linear seed, two absolute `1e-12` guards in the M3b seeds
+    and the model clamp `1e100` were applied in the caller's units. Over 7 curves
+    and 20 changes of unit (Windows, Python 3.14, numpy 2.4.6, scipy 1.17.1) the
+    selected model was kept in 101 of 140 cases. On validation system V5 the
+    public `compute_relaxation_layer` returned `INDETERMINATE` without a rate
+    when the generator was given in rate unit 1e-12, and M3b at 1.
+  - **The change.** For M0, M1, M2, M3a and M3b `fit_gls_ar1`, the seeds,
+    `prony_seed`, `parametric_bootstrap`, `holdout_validate` and the AICc
+    rounding bands work in reference units (`fitting/units.py`): an exact power
+    of two in time and amplitude, plus dimensionless solver variables. Results
+    are returned in the caller's units; a fit whose parameters or CAR(1) residual
+    rate float64 cannot express there (overflow, or an underflow that changes the
+    curve) is reported as unsuccessful. Same 140 cases: 140 kept, every rate
+    within 1e-6.
+  - **Late windows.** The amplitudes are values at `t = 0`; on a window that
+    starts `x` decay times later they are `exp(x)` times the curve. Where that
+    factor leaves float64, the reference amplitude is chosen from the curve and
+    the start vector, and the solver takes such a parameter in units of its start
+    value. `1e-300 * exp(-(t - 715))` on `[715, 720]` is fitted with
+    `A = 3.3e10`; the seeds return finite amplitudes there. The models apply the
+    exponential in two halves below `exp(-708)`, where it has lost digits.
+  - **The result describes the curve.** `success=True` implies that the public
+    model at the caller's times with the returned parameters is the fitted curve;
+    this is checked in the caller's units. The cap `1e100` of the model values now
+    acts inside the optimiser only (`models.probe_limits`), so
+    `M0(t, fit.params)` returns a curve of 1e150 instead of the cap.
+  - **Existing numbers.** Curves with `max|y| = 1` on a window of length 5 keep
+    their values bit for bit. Elsewhere the solver stops at a slightly different
+    point: on V1-V5 the models are unchanged and the rates move by less than
+    1e-7 relative.
+  - **`ljung_box_q` / `whiteness_gate`** used an absolute variance floor, so
+    residuals with an RMS below `1e-10 / sqrt(n)` passed as white however
+    correlated they were (measured: a random walk at 1e-13, Q = 0 instead of 1636).
+    The verdict no longer depends on their unit.
+  - **Limits.** A callable other than the five models is still fitted in the
+    caller's units, with the fallback of PR #134: the dimension of its
+    parameters is unknown. A fitted parameter that overflows in the caller's
+    units is reported with `success=False`. A curve near 5e-324 has lost its
+    digits before the fit sees it, and no change of unit restores them: such a
+    curve and the same curve in larger units are different data. The model
+    comparison counts one step of the subnormal grid as the error of its samples.
 - **Model selection no longer depends on the amplitude unit (PR #193 review,
   `relaxation.py:1291`; `claim_status: pending`).**
   - **The defect.** The rounding band of `_rank_candidates` reads only ratios
